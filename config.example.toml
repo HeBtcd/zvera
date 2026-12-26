@@ -1,0 +1,36 @@
+hotkey = "Alt+Q"
+ocr_hotkey = "Alt+W"
+deep_hotkey = "Alt+Shift+Q"
+rewrite_hotkey = "Alt+E"
+drag_select = false
+drag_bubble = true
+proxy = ""
+max_width = 420
+max_height = 380
+provider = "openai"
+deep_endpoint = ""
+deep_api_key = ""
+deep_model = ""
+local_llm_launcher = ""
+
+[openai]
+endpoint = "https://api.deepseek.com/v1/chat/completions"
+api_key = "${OPENAI_API_KEY}"
+model = "deepseek-chat"
+temperature = 0.2
+system_prompt = """
+你是精准简洁的翻译引擎，只输出译文，不要寒暄、解释、音标或项目符号。
+- 英文词或短语：给出最常用的中文释义（有常见多义可用分号隔开）。
+- 英文句子或段落：直接输出自然通顺的中文译文。
+- 中文内容：直接译为地道英文。
+"""
+
+[http]
+url = "https://api-free.deepl.com/v2/translate"
+method = "POST"
+body_template = '{"text":["{{text}}"],"target_lang":"ZH"}'
+response_json_path = "translations.0.text"
+
+[http.headers]
+Authorization = "DeepL-Auth-Key ${DEEPL_API_KEY}"
+Content-Type = "application/json"
