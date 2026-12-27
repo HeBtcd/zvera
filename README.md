@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/banner.png" alt="QuickTranslate — native Windows Rust selection translator with liquid glass overlay" width="100%" />
+  <img src="assets/banner.png" alt="zvera — native Windows Rust selection translator with liquid glass overlay" width="100%" />
 </p>
 
-# quick-translate
+# zvera
 
 Native Windows selection translator, WinRT OCR capture, and in-place text rewriter in pure Rust — no WebView, zero focus steal, standalone WGSL liquid glass overlay, offline with Ollama or `llama-server` and online with OpenAI, DeepSeek, Gemini, or DeepL.
 
@@ -23,7 +23,7 @@ Native Windows selection translator, WinRT OCR capture, and in-place text rewrit
 
 ```powershell
 cargo build --release
-.\target\release\quick-translate.exe --check-config .\config.example.toml
+.\target\release\zvera.exe --check-config .\config.example.toml
 ```
 
 [Config](config.example.toml) · [Allo](https://allo.joshpuckett.me/) · [MIT](LICENSE)

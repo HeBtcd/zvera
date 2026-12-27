@@ -66,8 +66,8 @@ pub fn run_preview(out_dir: PathBuf) -> ExitCode {
     run_app(
         AppSource::Rust(Root::of::<PreviewApp>()),
         AppOptions {
-            title: "QuickTranslate Preview".to_owned(),
-            app_id: "com.quicktranslate.preview".to_owned(),
+            title: "zvera Preview".to_owned(),
+            app_id: "com.zvera.preview".to_owned(),
             single_instance: false,
             login_item: false,
             headless: true,

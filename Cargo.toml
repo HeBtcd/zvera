@@ -1,11 +1,11 @@
 [package]
-name = "quick-translate"
+name = "zvera"
 version = "0.2.0"
 edition = "2021"
 description = "Pure-Rust Windows selection translator, WinRT OCR capture, and in-place rewriter with a zero-focus WGSL liquid glass overlay"
 license = "MIT"
-repository = "https://github.com/HeBtcd/quick-translate"
-homepage = "https://github.com/HeBtcd/quick-translate"
+repository = "https://github.com/HeBtcd/zvera"
+homepage = "https://github.com/HeBtcd/zvera"
 keywords = ["windows", "translator", "ocr", "llm", "wgsl"]
 categories = ["gui", "internationalization", "text-processing"]
 

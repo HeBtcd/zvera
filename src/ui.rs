@@ -1064,7 +1064,7 @@ pub fn App() -> impl IntoElement {
             let vpath_open = vocab_path_tray.clone();
             let tray = desktop::tray()
                 .icon(tray_icon_eff.clone())
-                .tooltip("QuickTranslate")
+                .tooltip("zvera")
                 .on_click(move |_| {
                     if !settings_open.get_untracked() {
                         draft_click.apply_config(&live_cfg.get_untracked());
@@ -2033,7 +2033,7 @@ pub fn App() -> impl IntoElement {
 
         desktop::window()
             .id("settings")
-            .title("QuickTranslate")
+            .title("zvera")
             .default_size(size(px(680.0), px(572.0)))
             .attributes(attrs)
             .open(settings_open)
@@ -3311,7 +3311,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                         .min_w(px(0.0))
                         .gap(px(1.0))
                         .child(
-                            text("QuickTranslate")
+                            text("zvera")
                                 .font_family(UI_FONT)
                                 .text_size(px(13.0))
                                 .line_height(px(17.0))
@@ -4323,7 +4323,7 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
         .gap(px(14.0))
         .child(medal_el)
         .child(
-            text("QuickTranslate")
+            text("zvera")
                 .font_family(UI_FONT)
                 .text_size(px(20.0))
                 .line_height(px(26.0))

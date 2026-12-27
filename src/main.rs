@@ -54,8 +54,8 @@ fn main() -> ExitCode {
     run_app(
         AppSource::Rust(Root::of::<ui::App>()),
         AppOptions {
-            title: "QuickTranslate".to_owned(),
-            app_id: "com.quicktranslate.app".to_owned(),
+            title: "zvera".to_owned(),
+            app_id: "com.zvera.app".to_owned(),
             single_instance: true,
             login_item: true,
             limits: Limits::standalone(),

@@ -1765,21 +1765,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
 
 [[package]]
-name = "quick-translate"
-version = "0.2.0"
-dependencies = [
- "nsh-base",
- "nsh-core",
- "nsh-platform-windows",
- "serde",
- "serde_json",
- "tokio",
- "toml",
- "ureq",
- "windows",
-]
-
-[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3384,4 +3369,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
 dependencies = [
  "zune-core",
+]
+
+[[package]]
+name = "zvera"
+version = "0.2.0"
+dependencies = [
+ "nsh-base",
+ "nsh-core",
+ "nsh-platform-windows",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "ureq",
+ "windows",
 ]
