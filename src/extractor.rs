@@ -89,32 +89,39 @@ fn is_list_or_heading(line: &str) -> bool {
     let digits = t.bytes().take_while(|b| b.is_ascii_digit()).count();
     digits > 0 && [". ", ") "].iter().any(|p| t[digits..].starts_with(p))}
 pub fn normalize_pdf_text(raw: &str) -> String {
-    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
-    let lines: Vec<&str> = normalized.split('\n').collect();
-    if lines.len() <= 1 {
-        return raw.trim().to_string();}
+    if !raw.contains('\n') && !raw.contains('\r') {
+        return raw.trim().to_string();
+    }
     let mut out = String::with_capacity(raw.len());
-    for (idx, &line) in lines.iter().enumerate() {
+    let mut iter = raw.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).peekable();
+    while let Some(line) = iter.next() {
         let cur = line.trim_end();
         if cur.trim().is_empty() {
             if !out.ends_with("\n\n") && !out.is_empty() {
-                out.push_str("\n\n");}
-            continue;}
+                out.push_str("\n\n");
+            }
+            continue;
+        }
         let cur_t = cur.trim();
-        let next = lines.get(idx + 1).map(|s| s.trim()).unwrap_or("");
+        let next_raw = iter.peek().copied().unwrap_or("");
+        let next = next_raw.trim();
         if cur_t.ends_with('-') && cur_t.len() >= 2 && !next.is_empty() {
             let prev_c = cur_t[..cur_t.len() - 1].chars().next_back();
             let next_c = next.chars().next();
             if let (Some(pc), Some(nc)) = (prev_c, next_c) {
                 if pc.is_ascii_alphabetic() && nc.is_ascii_lowercase() {
                     out.push_str(&cur_t[..cur_t.len() - 1]);
-                    continue;}}}
+                    continue;
+                }
+            }
+        }
         let keep_indent = cur.starts_with("    ") || cur.starts_with('\t');
         out.push_str(if keep_indent { cur } else { cur_t });
         if next.is_empty() {
-            continue;}
+            continue;
+        }
         let ends_sentence = cur_t.ends_with(['.', '!', '?', ':', ';', '。', '！', '？', '：', '；']);
-        let next_indent = lines.get(idx + 1).map(|s| s.starts_with("    ") || s.starts_with('\t')).unwrap_or(false);
+        let next_indent = next_raw.starts_with("    ") || next_raw.starts_with('\t');
         if ends_sentence || keep_indent || next_indent || is_list_or_heading(cur_t) || is_list_or_heading(next) {
             out.push('\n');
         } else {
@@ -122,8 +129,18 @@ pub fn normalize_pdf_text(raw: &str) -> String {
             let fc = next.chars().next();
             let no_space = lc.map(is_cjk).unwrap_or(false) && fc.map(is_cjk).unwrap_or(false);
             if !no_space {
-                out.push(' ');}}}
-    out.trim().to_string()}
+                out.push(' ');
+            }
+        }
+    }
+    let trimmed_end = out.trim_end().len();
+    out.truncate(trimmed_end);
+    if out.starts_with(|c: char| c.is_whitespace()) {
+        out.trim_start().to_string()
+    } else {
+        out
+    }
+}
 pub fn extract_selection(cursor_pt: POINT, allow_clipboard_fallback: bool) -> Option<SelectionFact> {
     if let Some(mut fact) = try_uia_selection(cursor_pt) {
         fact.text = normalize_pdf_text(&fact.text);

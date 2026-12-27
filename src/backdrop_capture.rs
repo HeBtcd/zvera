@@ -1,12 +1,15 @@
 use crate::glass::{measure_levels, GlassLevels};
 use crate::layout::Bounds;
 use nsh_core::element::ImageSrc;
+use std::cell::RefCell;
+use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
-    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,};
+    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
+    SRCCOPY,};
 static NEXT_BACKDROP_ID: AtomicU64 = AtomicU64::new(1);
 const MAX_MONITOR_TEX_DIM: u32 = 1920;
 const PROXY_W: usize = 128;
@@ -59,29 +62,46 @@ impl MonitorBackdrop {
         let px1 = (((ix1 - self.bounds.left) as f32 / mw as f32) * w as f32).clamp(px0 + 1.0, w as f32);
         let py1 = (((iy1 - self.bounds.top) as f32 / mh as f32) * h as f32).clamp(py0 + 1.0, h as f32);
         let (span_x, span_y, lum) = (px1 - px0, py1 - py0, &self.luma_proxy);
-        let at = |x: usize, y: usize| lum[y.min(h - 1) * w + x.min(w - 1)] as f32 / 255.0;
-        const GRID: usize = 8;
-        let (mut sum, mut sq, mut bright, mut detail) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-        for gy in 0..GRID {
-            for gx in 0..GRID {
-                let (fx, fy) = (gx as f32, gy as f32);
-                let a = ((fx * 12.9898 + fy * 78.233).sin() * 43_758.547).abs().fract();
-                let b = ((fx * 39.3468 + fy * 11.135).sin() * 43_758.547).abs().fract();
-                let px = (px0 + ((fx + a) / GRID as f32) * span_x) as usize;
-                let py = (py0 + ((fy + b) / GRID as f32) * span_y) as usize;
-                let l = at(px, py);
-                detail += (((at(px + 1, py) + at(px + 2, py)) * 0.5) - l).abs()
-                    + (((at(px, py + 1) + at(px, py + 2)) * 0.5) - l).abs();
-                sum += l;
-                sq += l * l;
-                if l >= 0.6 {
-                    bright += 1.0;}}}
-        let n = (GRID * GRID) as f32;
-        let luma = sum / n;
+        let at = |x: usize, y: usize| lum[y.min(h - 1) * w + x.min(w - 1)] as i32;
+        fn jitter_lut_8() -> &'static [(f32, f32); 64] {
+            static LUT: OnceLock<[(f32, f32); 64]> = OnceLock::new();
+            LUT.get_or_init(|| {
+                let mut arr = [(0.0f32, 0.0f32); 64];
+                for gy in 0..8usize {
+                    for gx in 0..8usize {
+                        let (fx, fy) = (gx as f32, gy as f32);
+                        let a = ((fx * 12.9898 + fy * 78.233).sin() * 43_758.547).abs().fract();
+                        let b = ((fx * 39.3468 + fy * 11.135).sin() * 43_758.547).abs().fract();
+                        arr[gy * 8 + gx] = ((fx + a) / 8.0, (fy + b) / 8.0);
+                    }
+                }
+                arr
+            })
+        }
+        let (mut sum, mut sq, mut bright, mut detail) = (0u64, 0u64, 0u32, 0u64);
+        for &(ux, uy) in jitter_lut_8() {
+            let px = (px0 + ux * span_x) as usize;
+            let py = (py0 + uy * span_y) as usize;
+            let l = at(px, py);
+            detail += (((at(px + 1, py) + at(px + 2, py)) >> 1) - l).unsigned_abs() as u64
+                + (((at(px, py + 1) + at(px, py + 2)) >> 1) - l).unsigned_abs() as u64;
+            let lu = l as u64;
+            sum += lu;
+            sq += lu * lu;
+            if l >= 153 {
+                bright += 1;
+            }
+        }
+        let inv_n = 1.0 / 64.0;
+        let inv_255 = 1.0 / 255.0;
+        let luma = (sum as f32 * inv_n) * inv_255;
+        let var = (sq as f32 * inv_n) * (inv_255 * inv_255) - luma * luma;
         Some(GlassLevels {
             luma,
-            contrast: (2.0 * (sq / n - luma * luma).max(0.0).sqrt()).min(1.0), bright: bright / n,
-            detail: (2.0 * detail / n).min(1.0),})}
+            contrast: (2.0 * var.max(0.0).sqrt()).min(1.0),
+            bright: bright as f32 * inv_n,
+            detail: (2.0 * (detail as f32 * inv_n) * inv_255).min(1.0),
+        })}
     pub fn backdrop_offset_for(&self, card_bounds: Bounds) -> (f32, f32) {
         (
             (self.bounds.left - card_bounds.left) as f32,
@@ -90,49 +110,138 @@ impl MonitorBackdrop {
 pub enum PreviewBackdrop {
     LightArticle,
     DarkIde,}
+struct GdiScratch {
+    mem_dc: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    bits: *mut c_void,
+    cap_w: i32,
+    cap_h: i32,
+}
+
+impl Default for GdiScratch {
+    fn default() -> Self {
+        Self {
+            mem_dc: HDC::default(),
+            bmp: HBITMAP::default(),
+            old: HGDIOBJ::default(),
+            bits: std::ptr::null_mut(),
+            cap_w: 0,
+            cap_h: 0,
+        }
+    }
+}
+
+impl Drop for GdiScratch {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.mem_dc.is_invalid() && !self.bmp.is_invalid() {
+                SelectObject(self.mem_dc, self.old);
+                let _ = DeleteObject(self.bmp.into());
+            }
+            if !self.mem_dc.is_invalid() {
+                let _ = DeleteDC(self.mem_dc);
+            }
+        }
+    }
+}
+
+thread_local! {
+    static GDI_SCRATCH: RefCell<GdiScratch> = RefCell::new(GdiScratch::default());
+}
+
+#[inline]
+pub fn swizzle_bgra_to_rgba(src: &[u8], dst: &mut [u8]) {
+    for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        let px = u32::from_ne_bytes([s[0], s[1], s[2], s[3]]);
+        let out = (px & 0x0000_FF00) | ((px & 0x00FF_0000) >> 16) | ((px & 0x0000_00FF) << 16) | 0xFF00_0000;
+        d.copy_from_slice(&out.to_ne_bytes());
+    }
+}
+
 pub(crate) fn bitblt_bgra_direct<T>(
     x: i32, y: i32, w: i32, h: i32, f: impl FnOnce(&[u8]) -> T,
 ) -> Option<T> {
     if w <= 0 || h <= 0 {
-        return None;}
-    unsafe {
-        let screen_dc = GetDC(None);
-        if screen_dc.is_invalid() {
-            return None;}
-        let mem_dc = CreateCompatibleDC(Some(screen_dc));
-        if mem_dc.is_invalid() {
+        return None;
+    }
+    GDI_SCRATCH.with(|cell| {
+        let mut sc = cell.borrow_mut();
+        unsafe {
+            let screen_dc = GetDC(None);
+            if screen_dc.is_invalid() {
+                return None;
+            }
+            if sc.mem_dc.is_invalid() {
+                sc.mem_dc = CreateCompatibleDC(Some(screen_dc));
+                if sc.mem_dc.is_invalid() {
+                    ReleaseDC(None, screen_dc);
+                    return None;
+                }
+            }
+            if w > sc.cap_w || h > sc.cap_h || sc.bits.is_null() {
+                if !sc.bmp.is_invalid() {
+                    SelectObject(sc.mem_dc, sc.old);
+                    let _ = DeleteObject(sc.bmp.into());
+                    sc.bmp = HBITMAP::default();
+                    sc.bits = std::ptr::null_mut();
+                }
+                let nw = w.max(sc.cap_w);
+                let nh = h.max(sc.cap_h);
+                let info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: nw,
+                        biHeight: -nh,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut bits = std::ptr::null_mut();
+                match CreateDIBSection(Some(sc.mem_dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+                    Ok(bmp) if !bits.is_null() => {
+                        sc.old = SelectObject(sc.mem_dc, bmp.into());
+                        sc.bmp = bmp;
+                        sc.bits = bits;
+                        sc.cap_w = nw;
+                        sc.cap_h = nh;
+                    }
+                    Ok(bmp) => {
+                        let _ = DeleteObject(bmp.into());
+                        ReleaseDC(None, screen_dc);
+                        return None;
+                    }
+                    Err(_) => {
+                        ReleaseDC(None, screen_dc);
+                        return None;
+                    }
+                }
+            }
+            let ok = BitBlt(sc.mem_dc, 0, 0, w, h, Some(screen_dc), x, y, SRCCOPY).is_ok();
             ReleaseDC(None, screen_dc);
-            return None;}
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()},
-            ..Default::default()};
-        let mut bits = std::ptr::null_mut();
-        let dib = CreateDIBSection(Some(mem_dc), &info, DIB_RGB_COLORS, &mut bits, None, 0);
-        let result = match dib {
-            Ok(bmp) if !bits.is_null() => {
-                let old = SelectObject(mem_dc, bmp.into());
-                let val = if BitBlt(mem_dc, 0, 0, w, h, Some(screen_dc), x, y, SRCCOPY).is_ok() {
-                    let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
-                    Some(f(std::slice::from_raw_parts(bits as *const u8, len)))
-                } else {
-                    None};
-                SelectObject(mem_dc, old);
-                let _ = DeleteObject(bmp.into());
-                val}
-            Ok(bmp) => {
-                let _ = DeleteObject(bmp.into());
-                None}
-            Err(_) => None,};
-        let _ = DeleteDC(mem_dc);
-        ReleaseDC(None, screen_dc);
-        result}}
+            if !ok {
+                return None;
+            }
+            let stride = (sc.cap_w as usize).checked_mul(4)?;
+            let row_bytes = (w as usize).checked_mul(4)?;
+            if sc.cap_w == w {
+                let len = row_bytes.checked_mul(h as usize)?;
+                Some(f(std::slice::from_raw_parts(sc.bits as *const u8, len)))
+            } else {
+                let mut packed = vec![0u8; row_bytes.checked_mul(h as usize)?];
+                let base = sc.bits as *const u8;
+                for row in 0..h as usize {
+                    let src_row = std::slice::from_raw_parts(base.add(row * stride), row_bytes);
+                    packed[row * row_bytes..(row + 1) * row_bytes].copy_from_slice(src_row);
+                }
+                Some(f(&packed))
+            }
+        }
+    })
+}
 fn build_luma_proxy_rgba(rgba: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {
     let pw = (PROXY_W as u32).min(w.max(1));
     let ph = (PROXY_H as u32).min(h.max(1));
@@ -154,11 +263,7 @@ fn downsample_bgra_slice_to_rgba(
     let max_side = src_w.max(src_h);
     if max_side <= max_dim {
         let mut out = vec![0u8; src.len()];
-        for (dst, px) in out.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-            dst[0] = px[2];
-            dst[1] = px[1];
-            dst[2] = px[0];
-            dst[3] = 255;}
+        swizzle_bgra_to_rgba(src, &mut out);
         return (src_w, src_h, out);}
     let ratio = max_dim as f32 / max_side as f32;
     let out_w = ((src_w as f32 * ratio).round() as u32).clamp(1, max_dim);
@@ -189,11 +294,7 @@ pub fn capture_screen_rect(logical_bounds: Bounds, scale: f32) -> Option<Capture
         return None;}
     let rgba = bitblt_bgra_direct(x, y, w, h, |src| {
         let mut out = vec![0u8; src.len()];
-        for (dst, px) in out.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-            dst[0] = px[2];
-            dst[1] = px[1];
-            dst[2] = px[0];
-            dst[3] = 255;}
+        swizzle_bgra_to_rgba(src, &mut out);
         out
     })?;
     let (uw, uh) = (w as u32, h as u32);
@@ -340,4 +441,10 @@ mod tests {
         let mon = synthetic_split_monitor(400, 200);
         assert_eq!(
             mon.backdrop_offset_for(Bounds { left: 120, top: 60, right: 320, bottom: 160 }),
-            (-120.0, -60.0));}}
+            (-120.0, -60.0));}
+    #[test]
+    fn swar_swizzle_matches_bgra_to_rgba() {
+        let src = [10u8, 20, 30, 40, 200, 150, 100, 0];
+        let mut dst = [0u8; 8];
+        swizzle_bgra_to_rgba(&src, &mut dst);
+        assert_eq!(dst, [30, 20, 10, 255, 100, 150, 200, 255]);}}

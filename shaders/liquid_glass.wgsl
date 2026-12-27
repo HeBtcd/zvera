@@ -4,6 +4,7 @@ struct Uniforms {
     light: vec4f,
     tint: vec4f,
     aim: vec4f,
+    energy: f32,
 }
 
 fn face_luma(c: vec3f) -> f32 {
@@ -65,24 +66,25 @@ fn squircle(p: vec2f, b: vec2f, r_in: f32) -> f32 {
     return max((span - r * turn.x) * inverseSqrt(1.0 + slope * slope), edge);
 }
 
-fn face_frost(uv: vec2f, sigma_pt: f32, gamma: f32) -> vec3f {
+fn face_frost(uv: vec2f, sigma_pt: f32, is_dark: bool) -> vec3f {
     let inv_size = vec2f(1.0) / max(nsh.size, vec2f(1.0));
     var sum = vec3f(0.0);
     var total = 0.0;
     let s = max(sigma_pt, 0.5);
     let inv_2s2 = 0.5 / (s * s);
-    for (var i = 0; i < 24; i = i + 1) {
+    for (var i = 0; i < 16; i = i + 1) {
         let f = f32(i) + 0.5;
-        let rad = sqrt(f / 24.0) * 2.2 * s;
+        let rad = sqrt(f / 16.0) * 2.2 * s;
         let ang = f * 2.39996323;
         let off = vec2f(cos(ang), sin(ang)) * rad * inv_size;
         let suv = clamp(uv + off, vec2f(0.001), vec2f(0.999));
         let c = max(sample_backdrop(suv).rgb, vec3f(0.0));
         let w = exp(-rad * rad * inv_2s2);
-        sum = sum + pow(c, vec3f(gamma)) * w;
+        sum = sum + c * w;
         total = total + w;
     }
-    return pow(max(sum / max(total, 1e-4), vec3f(0.0)), vec3f(1.0 / gamma));
+    let avg = max(sum / max(total, 1e-4), vec3f(0.0));
+    return select(pow(avg, vec3f(0.92)), pow(avg, vec3f(1.06)), is_dark);
 }
 
 fn shade(uv: vec2f) -> vec4f {
@@ -94,18 +96,16 @@ fn shade(uv: vec2f) -> vec4f {
     let bezel = uniforms.params.y;
     let frost_sigma = uniforms.params.z;
     let split = uniforms.params.w;
+    let energy = clamp(uniforms.energy, 0.0, 1.0);
 
     let d = squircle(local, half_sz, radius);
     let cover = face_cover(d, px);
-    let dark_flag = uniforms.light.w;
-    let is_dark = dark_flag > 0.5;
+    let is_dark = uniforms.light.w > 0.5;
     let has_backdrop = uniforms.tint.w > 0.5;
 
     let e = 0.75;
-    let dx = squircle(local + vec2f(e, 0.0), half_sz, radius)
-        - squircle(local - vec2f(e, 0.0), half_sz, radius);
-    let dy = squircle(local + vec2f(0.0, e), half_sz, radius)
-        - squircle(local - vec2f(0.0, e), half_sz, radius);
+    let dx = squircle(local + vec2f(e, 0.0), half_sz, radius) - d;
+    let dy = squircle(local + vec2f(0.0, e), half_sz, radius) - d;
     let n = normalize(vec2f(dx, dy) + vec2f(1e-6, 0.0));
 
     let rest_dir = normalize(vec2f(-0.42, -0.91));
@@ -138,7 +138,6 @@ fn shade(uv: vec2f) -> vec4f {
     let within = max(-d, 0.0);
     let half_min = min(half_sz.x, half_sz.y);
     let depth_norm = tab_profile(within, min(bezel, half_min));
-    let gamma = select(1.4, 0.85, is_dark);
 
     var seen: vec3f;
     var out_alpha: f32 = 1.0;
@@ -148,7 +147,7 @@ fn shade(uv: vec2f) -> vec4f {
         let inv_size = vec2f(1.0) / size;
         let base_uv = clamp(uv - n * pull_pt * inv_size, vec2f(0.001), vec2f(0.999));
 
-        var frost = face_frost(base_uv, frost_sigma, gamma);
+        var frost = face_frost(base_uv, frost_sigma, is_dark);
         let disp = split * depth_norm;
         if (disp > 0.002 && within < bezel) {
             let red_uv = clamp(
@@ -185,8 +184,8 @@ fn shade(uv: vec2f) -> vec4f {
 
         if (within < 1.2) {
             let outer_uv = clamp(uv + n * 4.0 * inv_size, vec2f(0.001), vec2f(0.999));
-            let edge_col = face_frost(outer_uv, max(frost_sigma * 0.7, 2.0), gamma);
-            seen = mix(seen, edge_col, 0.28 * (1.0 - within / 1.2));
+            let edge_col = max(sample_backdrop(outer_uv).rgb, vec3f(0.0));
+            seen = mix(seen, edge_col, 0.26 * (1.0 - within / 1.2));
         }
 
         let grad_top = (1.0 - smoothstep(0.0, 0.65, uv.y)) * select(0.055, 0.042, is_dark);
@@ -210,9 +209,17 @@ fn shade(uv: vec2f) -> vec4f {
     let inner_band = max(1.0 - within / 7.0, 0.0);
     seen = seen + (vec3f(1.0) - seen) * sheen_amt * (key_rim * 1.15 + bounce_rim) * inner_band;
 
+    if (energy > 0.002) {
+        let sweep_pos = mix(-0.25, 1.25, 1.0 - energy);
+        let diag = uv.x * 0.72 + uv.y * 0.28;
+        let band = exp(-pow((diag - sweep_pos) / 0.14, 2.0)) * sin(energy * 3.14159265);
+        let rim_boost = exp(-within / 12.0) * energy * 0.48;
+        seen = min(seen + vec3f(band * select(0.24, 0.36, is_dark) + rim_boost * select(0.32, 0.45, is_dark)), vec3f(1.0));
+    }
+
     let inner_rim = face_line(-d, 1.1 * max(px, 0.75), px) / max(cover, 1e-4);
-    let rim_strength = shine_amt * (0.09 + 0.95 * key_rim + bounce_rim);
-    let rim_light = min(inner_rim * rim_strength, 0.88);
+    let rim_strength = (shine_amt + energy * 0.55) * (0.09 + 0.95 * key_rim + bounce_rim);
+    let rim_light = min(inner_rim * rim_strength, 0.94);
     seen = min(seen + vec3f(rim_light), vec3f(1.0));
 
     let border_dark = face_line(-d, 0.9 * max(px, 0.7), px)
