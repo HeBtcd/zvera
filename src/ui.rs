@@ -12,9 +12,9 @@ use crate::extractor::{
 use crate::glass::{
     aim_from_cursor, ambient_mesh_shader, card_shader, card_uniforms, card_uniforms_with_aim,
     choose_glass_dark, icon_book, icon_brand_mark, icon_camera, icon_check, icon_close, icon_copy,
-    icon_external, icon_eye, icon_pin, icon_refresh, icon_replace, icon_server, icon_sliders,
-    icon_sparkles, icon_star, icon_tray_badge, icon_volume, icon_wrench, pill_shader,
-    GlassCardUniforms, GlassLevels, RESTING_AIM,
+    icon_external, icon_eye, icon_mark_themed, icon_pin, icon_refresh, icon_replace, icon_server,
+    icon_sliders, icon_sparkles, icon_star, icon_tray_badge, icon_volume, icon_wrench,
+    pill_shader, GlassCardUniforms, GlassLevels, RESTING_AIM,
 };
 use crate::hooks::{start_hooks, HookEvent, HookShared};
 use crate::layout::{compute_popup_rect, grow_height_downward, Bounds, POPUP_SHADOW_INSET};
@@ -109,77 +109,267 @@ impl Theme {
         if is_dark {
             Self {
                 is_dark: true,
-                sidebar: Color(0x0A0C_11F5),
-                canvas: Color(0x1013_1AF5),
-                card: Color(0xFFFF_FF0A),
-                card_border: Color(0xFFFF_FF14),
-                well: Color(0x0000_004A),
-                well_hover: Color(0x0000_0060),
-                well_focus: Color(0x0000_0078),
-                btn: Color(0xFFFF_FF10),
-                btn_hover: Color(0xFFFF_FF1C),
-                divider: Color(0xFFFF_FF10),
-                ink: Color(0xF5F5_F7FF),
-                ink_secondary: Color(0xF5F5_F7B8),
-                ink_muted: Color(0xF5F5_F77A),
+                sidebar: Color(0x1616_18F5),
+                canvas: Color(0x1C1C_1EF5),
+                card: Color(0x2525_28F2),
+                card_border: Color(0xFFFF_FF11),
+                well: Color(0x1414_16FF),
+                well_hover: Color(0x1818_1BFF),
+                well_focus: Color(0x1111_13FF),
+                btn: Color(0xFFFF_FF0E),
+                btn_hover: Color(0xFFFF_FF18),
+                divider: Color(0xFFFF_FF0E),
+                ink: Color(0xEDED_EFFF),
+                ink_secondary: Color(0xEDED_EFA8),
+                ink_muted: Color(0xEDED_EF7A),
                 accent: Color(0x64B5_FFFF),
                 accent_soft: Color(0x64B5_FF24),
-                cta_bg: Color(0xF5F5_F7FF),
+                cta_bg: Color(0xEAEB_EEFF),
                 cta_hover: Color(0xFFFF_FFFF),
-                cta_ink: Color(0x0B0D_12FF),
-                surface_selected: Color(0xFFFF_FF1E),
-                surface_selected_border: Color(0xFFFF_FF24),
-                ok: Color(0x30D1_58FF),
-                ok_soft: Color(0x30D1_5822),
+                cta_ink: Color(0x1414_16FF),
+                surface_selected: Color(0xFFFF_FF16),
+                surface_selected_border: Color(0xFFFF_FF1E),
+                ok: Color(0x30C8_58FF),
+                ok_soft: Color(0x30C8_5820),
                 warn: Color(0xFBBF_24FF),
                 warn_soft: Color(0xFBBF_2422),
                 err: Color(0xFF45_3AFF),
                 err_soft: Color(0xFF45_3A22),
-                pill_track: Color(0xFFFF_FF0E),
+                pill_track: Color(0xFFFF_FF0B),
                 white: Color(0xFFFF_FFFF),
-                ink_hex: "#F5F5F7",
-                ink_muted_hex: "#A1A1AA",
-                ok_hex: "#30D158",
+                ink_hex: "#EDEDEF",
+                ink_muted_hex: "#9A9AA0",
+                ok_hex: "#30C858",
                 err_hex: "#FF453A",
             }
         } else {
             Self {
                 is_dark: false,
-                sidebar: Color(0xECEE_F2F5),
-                canvas: Color(0xF6F7_FAF8),
-                card: Color(0xFFFF_FFF2),
-                card_border: Color(0x0000_0011),
-                well: Color(0x0000_000B),
-                well_hover: Color(0x0000_0012),
+                sidebar: Color(0xF4F4_F6F5),
+                canvas: Color(0xFAFA_FBF8),
+                card: Color(0xFFFF_FFFF),
+                card_border: Color(0x0000_000D),
+                well: Color(0xF2F2_F4FF),
+                well_hover: Color(0xEBEB_EEFF),
                 well_focus: Color(0xFFFF_FFFF),
-                btn: Color(0x0000_000B),
-                btn_hover: Color(0x0000_0014),
-                divider: Color(0x0000_0010),
-                ink: Color(0x1D1D_1FFF),
-                ink_secondary: Color(0x1D1D_1FAA),
-                ink_muted: Color(0x1D1D_1F78),
+                btn: Color(0x0000_0009),
+                btn_hover: Color(0x0000_0012),
+                divider: Color(0x0000_000E),
+                ink: Color(0x1818_1BFF),
+                ink_secondary: Color(0x1818_1BA6),
+                ink_muted: Color(0x1818_1B72),
                 accent: Color(0x007A_FFFF),
                 accent_soft: Color(0x007A_FF1A),
-                cta_bg: Color(0x1D1D_1FFF),
-                cta_hover: Color(0x3333_36FF),
+                cta_bg: Color(0x1818_1BFF),
+                cta_hover: Color(0x2E2E_32FF),
                 cta_ink: Color(0xFFFF_FFFF),
                 surface_selected: Color(0xFFFF_FFFF),
-                surface_selected_border: Color(0x0000_0016),
+                surface_selected_border: Color(0x0000_0012),
                 ok: Color(0x28CD_41FF),
                 ok_soft: Color(0x28CD_4118),
                 warn: Color(0xB453_09FF),
                 warn_soft: Color(0xB453_0918),
                 err: Color(0xFF3B_30FF),
                 err_soft: Color(0xFF3B_3018),
-                pill_track: Color(0x0000_000C),
+                pill_track: Color(0x0000_000A),
                 white: Color(0xFFFF_FFFF),
-                ink_hex: "#1D1D1F",
-                ink_muted_hex: "#6E6E73",
+                ink_hex: "#18181B",
+                ink_muted_hex: "#71717A",
                 ok_hex: "#28CD41",
                 err_hex: "#FF3B30",
             }
         }
     }
+}
+
+fn shadow_card_light() -> [BoxShadow; 3] {
+    [
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(1.0),
+            blur: px(2.0),
+            spread: px(0.0),
+            color: Color(0x0000_000A),
+            inset: false,
+        },
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(4.0),
+            blur: px(12.0),
+            spread: px(-2.0),
+            color: Color(0x0000_000D),
+            inset: false,
+        },
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(12.0),
+            blur: px(28.0),
+            spread: px(-6.0),
+            color: Color(0x0000_000F),
+            inset: false,
+        },
+    ]
+}
+
+fn shadow_card_dark() -> [BoxShadow; 3] {
+    [
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(1.0),
+            blur: px(3.0),
+            spread: px(0.0),
+            color: Color(0x0000_0024),
+            inset: false,
+        },
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(6.0),
+            blur: px(16.0),
+            spread: px(-3.0),
+            color: Color(0x0000_0020),
+            inset: false,
+        },
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(14.0),
+            blur: px(32.0),
+            spread: px(-6.0),
+            color: Color(0x0000_002B),
+            inset: false,
+        },
+    ]
+}
+
+fn shadow_medal_light() -> [BoxShadow; 3] {
+    [
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(1.0),
+            blur: px(2.0),
+            spread: px(0.0),
+            color: Color(0x0000_000B),
+            inset: false,
+        },
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(5.0),
+            blur: px(14.0),
+            spread: px(-2.0),
+            color: Color(0x0000_000E),
+            inset: false,
+        },
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(12.0),
+            blur: px(26.0),
+            spread: px(-6.0),
+            color: Color(0x0000_0010),
+            inset: false,
+        },
+    ]
+}
+
+fn shadow_medal_dark() -> [BoxShadow; 3] {
+    [
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(1.0),
+            blur: px(3.0),
+            spread: px(0.0),
+            color: Color(0x0000_0026),
+            inset: false,
+        },
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(6.0),
+            blur: px(16.0),
+            spread: px(-3.0),
+            color: Color(0x0000_0022),
+            inset: false,
+        },
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(14.0),
+            blur: px(30.0),
+            spread: px(-6.0),
+            color: Color(0x0000_002E),
+            inset: false,
+        },
+    ]
+}
+
+fn shadow_pill_light() -> [BoxShadow; 2] {
+    [
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(1.0),
+            blur: px(2.0),
+            spread: px(0.0),
+            color: Color(0x0000_000B),
+            inset: false,
+        },
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(4.0),
+            blur: px(12.0),
+            spread: px(-2.0),
+            color: Color(0x0000_0010),
+            inset: false,
+        },
+    ]
+}
+
+fn shadow_pill_dark() -> [BoxShadow; 2] {
+    [
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(1.0),
+            blur: px(3.0),
+            spread: px(0.0),
+            color: Color(0x0000_0022),
+            inset: false,
+        },
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(5.0),
+            blur: px(14.0),
+            spread: px(-2.0),
+            color: Color(0x0000_002A),
+            inset: false,
+        },
+    ]
+}
+
+fn shadow_thumb_light() -> [BoxShadow; 2] {
+    [
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(1.0),
+            blur: px(2.0),
+            spread: px(0.0),
+            color: Color(0x0000_0014),
+            inset: false,
+        },
+        BoxShadow {
+            offset_x: px(0.0),
+            offset_y: px(0.0),
+            blur: px(1.0),
+            spread: px(0.0),
+            color: Color(0x0000_000C),
+            inset: false,
+        },
+    ]
+}
+
+fn shadow_thumb_dark() -> [BoxShadow; 1] {
+    [BoxShadow {
+        offset_x: px(0.0),
+        offset_y: px(1.0),
+        blur: px(2.0),
+        spread: px(0.0),
+        color: Color(0x0000_0026),
+        inset: false,
+    }]
 }
 
 pub(crate) fn current_theme() -> Theme {
@@ -2432,14 +2622,8 @@ pub fn App() -> impl IntoElement {
                                         .bg(Color(0x1416_1EE0))
                                         .border_1()
                                         .border_color(Color(0xFFFF_FF28))
-                                        .shadow([BoxShadow {
-                                            offset_x: px(0.0),
-                                            offset_y: px(4.0),
-                                            blur: px(14.0),
-                                            spread: px(-2.0),
-                                            color: Color(0x0000_0048),
-                                            inset: false,
-                                        }])
+                                        .shadow(shadow_pill_light())
+                                        .dark(|s| s.shadow(shadow_pill_dark()))
                                         .accessible(true)
                                         .label("拖动框选文字区域，按 Esc 取消")
                                         .child(
@@ -2879,24 +3063,8 @@ pub(crate) fn render_rewrite_pill(
                 }
             }
         })
-        .shadow([
-            BoxShadow {
-                offset_x: px(0.0),
-                offset_y: px(6.0),
-                blur: px(16.0),
-                spread: px(-3.0),
-                color: Color(0x0000_004C),
-                inset: false,
-            },
-            BoxShadow {
-                offset_x: px(0.0),
-                offset_y: px(1.0),
-                blur: px(4.0),
-                spread: px(0.0),
-                color: Color(0x0000_0024),
-                inset: false,
-            },
-        ])
+        .shadow(shadow_pill_light())
+        .dark(|s| s.shadow(shadow_pill_dark()))
         .child(when(
             move || has_pill_shader,
             move || {
@@ -3037,24 +3205,8 @@ pub(crate) fn render_bubble_pill(
                 Color(0xFFFF_FFE8)
             }
         })
-        .shadow([
-            BoxShadow {
-                offset_x: px(0.0),
-                offset_y: px(4.0),
-                blur: px(12.0),
-                spread: px(-2.0),
-                color: Color(0x0000_0048),
-                inset: false,
-            },
-            BoxShadow {
-                offset_x: px(0.0),
-                offset_y: px(1.0),
-                blur: px(3.0),
-                spread: px(0.0),
-                color: Color(0x0000_0024),
-                inset: false,
-            },
-        ])
+        .shadow(shadow_pill_light())
+        .dark(|s| s.shadow(shadow_pill_dark()))
         .hover(|s| s.scale(1.06))
         .active(|s| s.scale(0.94))
         .transition_transform()
@@ -3266,9 +3418,9 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                 SettingsTab::Advanced => "高级",
             })
             .font_family(UI_FONT)
-            .text_size(px(18.0))
-            .line_height(px(24.0))
-            .letter_spacing(px(-0.36))
+            .text_size(px(20.0))
+            .line_height(px(26.0))
+            .letter_spacing(px(-0.4))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(move || current_theme().ink),
         );
@@ -3294,7 +3446,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
     let pane_content = scroll().flex_1().child(
         view()
             .px(px(24.0))
-            .pb(px(20.0))
+            .pb(px(16.0))
             .child(
                 when(
                     move || tab_sig.get() == SettingsTab::General,
@@ -3302,7 +3454,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                         let d = draft_general.clone();
                         let on_login = login_general.clone();
                         view()
-                            .gap(px(12.0))
+                            .gap(px(14.0))
                             .child(live_glass_preview())
                             .child(
                                 grouped_card()
@@ -3312,21 +3464,18 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                         d.hotkey,
                                         d.recording_hotkey,
                                     ))
-                                    .child(inset_divider())
                                     .child(hotkey_row(
                                         "截图取词",
                                         HotkeyField::Ocr,
                                         d.ocr_hotkey,
                                         d.recording_hotkey,
                                     ))
-                                    .child(inset_divider())
                                     .child(hotkey_row(
                                         "深度精译",
                                         HotkeyField::Deep,
                                         d.deep_hotkey,
                                         d.recording_hotkey,
                                     ))
-                                    .child(inset_divider())
                                     .child(hotkey_row(
                                         "原地改写",
                                         HotkeyField::Rewrite,
@@ -3339,11 +3488,9 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                     .child(switch_row("划词弹出气泡", d.drag_bubble, move |next| {
                                         d.drag_bubble.set(next);
                                     }))
-                                    .child(inset_divider())
                                     .child(switch_row("划词自动翻译", d.drag_select, move |next| {
                                         d.drag_select.set(next);
                                     }))
-                                    .child(inset_divider())
                                     .child(switch_row("开机自启", launch_login, move |next| {
                                         on_login(next);
                                     })),
@@ -3385,7 +3532,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                             let sp_cb = stop_s.clone();
 
                             view()
-                                .gap(px(10.0))
+                                .gap(px(14.0))
                                 .child(
                                     grouped_card()
                                         .child(
@@ -3416,7 +3563,6 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                         })),
                                                 ),
                                         )
-                                        .child(inset_divider())
                                         .child(
                                             view()
                                                 .px(px(14.0))
@@ -3503,7 +3649,6 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                         )),
                                                 ),
                                         )
-                                        .child(inset_divider())
                                         .child(
                                             when(
                                                 move || draft.provider.get() == Provider::Openai,
@@ -3523,7 +3668,6 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                                 on_sub_ep,
                                                             ),
                                                         ))
-                                                        .child(inset_divider())
                                                         .child(
                                                             view()
                                                                 .px(px(14.0))
@@ -3666,18 +3810,16 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                             move || !is_local_url(&draft.endpoint.get()),
                                                             move || {
                                                                 let on_sub = on_sub_key.clone();
-                                                                view()
-                                                                    .child(inset_divider())
-                                                                    .child(kv_row(
+                                                                view().child(kv_row(
+                                                                    "访问密钥",
+                                                                    secret_input_row(
                                                                         "访问密钥",
-                                                                        secret_input_row(
-                                                                            "访问密钥",
-                                                                            "sk-... 或 ${OPENAI_API_KEY}",
-                                                                            draft.api_key,
-                                                                            draft.show_key,
-                                                                            on_sub,
-                                                                        ),
-                                                                    ))
+                                                                        "sk-... 或 ${OPENAI_API_KEY}",
+                                                                        draft.api_key,
+                                                                        draft.show_key,
+                                                                        on_sub,
+                                                                    ),
+                                                                ))
                                                             },
                                                         ))
                                                 },
@@ -3696,7 +3838,6 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                             on_sub_url,
                                                         ),
                                                     ))
-                                                    .child(inset_divider())
                                                     .child(kv_row(
                                                         "请求方式",
                                                         view().flex_row().child(
@@ -3737,7 +3878,6 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                                 )),
                                                         ),
                                                     ))
-                                                    .child(inset_divider())
                                                     .child(kv_row(
                                                         "认证头",
                                                         well_single_input(
@@ -3747,7 +3887,6 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                             on_sub_auth,
                                                         ),
                                                     ))
-                                                    .child(inset_divider())
                                                     .child(kv_row(
                                                         "请求模板",
                                                         well_multiline_input(
@@ -3756,7 +3895,6 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                             draft.http_body,
                                                         ),
                                                     ))
-                                                    .child(inset_divider())
                                                     .child(kv_row(
                                                         "结果路径",
                                                         well_single_input(
@@ -3814,7 +3952,6 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                 on_sub_proxy,
                                             ),
                                         ))
-                                        .child(inset_divider())
                                         .child(kv_row(
                                             "浮窗尺寸",
                                             view()
@@ -3862,7 +3999,6 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                     ),
                                                 ),
                                         ))
-                                        .child(inset_divider())
                                         .child(kv_row(
                                             "启动脚本",
                                             well_single_input(
@@ -3875,16 +4011,14 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                         .child(when(
                                             move || d_adv2.provider.get() == Provider::Openai,
                                             move || {
-                                                view()
-                                                    .child(inset_divider())
-                                                    .child(kv_row(
-                                                        "系统提示",
-                                                        well_multiline_input(
-                                                            "系统提示词",
-                                                            "直接输出中文译文…",
-                                                            d_adv2.system_prompt,
-                                                        ),
-                                                    ))
+                                                view().child(kv_row(
+                                                    "系统提示",
+                                                    well_multiline_input(
+                                                        "系统提示词",
+                                                        "直接输出中文译文…",
+                                                        d_adv2.system_prompt,
+                                                    ),
+                                                ))
                                             },
                                         )),
                                 )
@@ -4139,10 +4273,82 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
         .flex_shrink(0.0)
         .window_drag(true);
 
+    let stage_ready = signal(0u32);
+    let medal_aim = signal(RESTING_AIM);
+    let medal_size = signal((68.0f32, 68.0f32));
+
+    let medal_content = view()
+        .size(px(68.0))
+        .items_center()
+        .justify_center()
+        .child(svg(move || icon_mark_themed(dark())).size(px(44.0)).flex_shrink(0.0));
+
+    let medal_card = view()
+        .size(px(68.0))
+        .rounded(px(20.0))
+        .border_curve(BorderCurve::Continuous)
+        .overflow_hidden()
+        .on_layout(move |b: &nsh_core::Bounds<Points>| {
+            medal_size.set((b.size.width.0, b.size.height.0));
+        })
+        .on_mouse_move(move |ev: &MouseEvent| {
+            let (w, h) = medal_size.get_untracked();
+            medal_aim.set(aim_from_cursor(ev.position.x.0, ev.position.y.0, w, h));
+        })
+        .on_mouse_leave(move |_: &MouseEvent| {
+            medal_aim.set(RESTING_AIM);
+        })
+        .shadow(shadow_medal_light())
+        .dark(|s| s.shadow(shadow_medal_dark()));
+
+    let medal_el = if let Some(s) = card_shader() {
+        let medal_u = move || {
+            let _ = stage_ready.get();
+            let dk = dark();
+            let mut u = card_uniforms_with_aim(
+                dk,
+                Some(preview_levels(dk)),
+                20.0,
+                true,
+                medal_aim.get(),
+            );
+            u.params[1] = 20.0;
+            u.params[3] = 0.24;
+            u.light[0] = if dk { 0.54 } else { 0.54 };
+            u.light[1] = 0.22;
+            u.light[2] = if dk { 0.18 } else { 0.08 };
+            u
+        };
+        medal_card.child(
+            shader()
+                .source(s)
+                .uniform("params", move || medal_u().params)
+                .uniform("tone", move || medal_u().tone)
+                .uniform("light", move || medal_u().light)
+                .uniform("tint", move || medal_u().tint)
+                .uniform("aim", move || {
+                    let _ = stage_ready.get();
+                    medal_aim.get()
+                })
+                .on_error(|e: &ShaderErrorEvent| eprintln!("SHADER_ERR(welcome_medal): {}", e.message))
+                .size(px(68.0))
+                .rounded(px(20.0))
+                .border_curve(BorderCurve::Continuous)
+                .overflow_hidden()
+                .child(medal_content),
+        )
+    } else {
+        medal_card
+            .bg(move || current_theme().card)
+            .border_1()
+            .border_color(move || current_theme().card_border)
+            .child(medal_content)
+    };
+
     let brand_header = view()
         .items_center()
-        .gap(px(12.0))
-        .child(svg(icon_tray_badge()).size(px(52.0)).flex_shrink(0.0))
+        .gap(px(14.0))
+        .child(medal_el)
         .child(
             text("QuickTranslate")
                 .font_family(UI_FONT)
@@ -4211,8 +4417,8 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                 .child(
                     text("本地离线")
                         .font_family(UI_FONT)
-                        .text_size(px(12.5))
-                        .line_height(px(16.0))
+                        .text_size(px(13.0))
+                        .line_height(px(18.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || {
                             let t = current_theme();
@@ -4261,8 +4467,8 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                 .child(
                     text("云端 API")
                         .font_family(UI_FONT)
-                        .text_size(px(12.5))
-                        .line_height(px(16.0))
+                        .text_size(px(13.0))
+                        .line_height(px(18.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || {
                             let t = current_theme();
@@ -4291,11 +4497,25 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
 
             view()
                 .w_full()
+                .py(px(4.0))
+                .gap(px(1.0))
                 .rounded(px(14.0))
                 .border_curve(BorderCurve::Continuous)
-                .bg(move || current_theme().card)
+                .bg(move || {
+                    if current_theme().is_dark {
+                        Color(0x1E1E_21E8)
+                    } else {
+                        Color(0xFFFF_FFF2)
+                    }
+                })
                 .border_1()
-                .border_color(move || current_theme().card_border)
+                .border_color(move || {
+                    if current_theme().is_dark {
+                        Color(0xFFFF_FF14)
+                    } else {
+                        Color(0x0000_000E)
+                    }
+                })
                 .overflow_hidden()
                 .child(
                     view()
@@ -4325,7 +4545,6 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                                 })),
                         ),
                 )
-                .child(inset_divider())
                 .child(kv_row(
                     "接口地址",
                     well_single_input(
@@ -4335,7 +4554,6 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                         sub_ep,
                     ),
                 ))
-                .child(inset_divider())
                 .child(
                     view()
                         .px(px(14.0))
@@ -4440,8 +4658,8 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                                                         .child(
                                                             text(m_lbl)
                                                                 .font_family(UI_FONT)
-                                                                .text_size(px(11.5))
-                                                                .line_height(px(15.0))
+                                                                .text_size(px(12.0))
+                                                                .line_height(px(16.0))
                                                                 .font_weight(FontWeight::MEDIUM)
                                                                 .text_color(move || {
                                                                     let t = current_theme();
@@ -4462,7 +4680,7 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                     move || detected.get() == DetectedLocal::None,
                     move || {
                         let cc_btn = cc_i.clone();
-                        view().child(inset_divider()).child(
+                        view().child(
                             view()
                                 .px(px(14.0))
                                 .py(px(8.0))
@@ -4492,8 +4710,8 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                                         .child(
                                             text("ollama pull qwen2.5:3b")
                                                 .font_family("Cascadia Mono, Consolas, monospace")
-                                                .text_size(px(11.5))
-                                                .line_height(px(15.0))
+                                                .text_size(px(12.0))
+                                                .line_height(px(16.0))
                                                 .text_color(move || current_theme().ink_secondary),
                                         )
                                         .child(
@@ -4527,11 +4745,25 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
 
         view()
             .w_full()
+            .py(px(4.0))
+            .gap(px(1.0))
             .rounded(px(14.0))
             .border_curve(BorderCurve::Continuous)
-            .bg(move || current_theme().card)
+            .bg(move || {
+                if current_theme().is_dark {
+                    Color(0x1E1E_21E8)
+                } else {
+                    Color(0xFFFF_FFF2)
+                }
+            })
             .border_1()
-            .border_color(move || current_theme().card_border)
+            .border_color(move || {
+                if current_theme().is_dark {
+                    Color(0xFFFF_FF14)
+                } else {
+                    Color(0x0000_000E)
+                }
+            })
             .overflow_hidden()
             .child(
                 view()
@@ -4561,7 +4793,6 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                             })),
                     ),
             )
-            .child(inset_divider())
             .child(
                 when(
                     move || d_k.provider.get() == Provider::Openai,
@@ -4580,7 +4811,6 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                                     sk,
                                 ),
                             ))
-                            .child(inset_divider())
                             .child(kv_row(
                                 "模型名称",
                                 well_single_input(
@@ -4612,22 +4842,10 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
         .flex_row()
         .items_center()
         .justify_center()
-        .gap(px(18.0))
+        .gap(px(24.0))
         .pt(px(4.0))
         .child(welcome_keycap(d_hotkey.hotkey, "翻译"))
-        .child(
-            text("·")
-                .font_family(UI_FONT)
-                .text_size(px(12.0))
-                .text_color(move || current_theme().ink_muted),
-        )
         .child(welcome_keycap(d_hotkey.rewrite_hotkey, "改写"))
-        .child(
-            text("·")
-                .font_family(UI_FONT)
-                .text_size(px(12.0))
-                .text_color(move || current_theme().ink_muted),
-        )
         .child(welcome_keycap(d_hotkey.ocr_hotkey, "截图"));
 
     let center = scroll().flex_1().child(
@@ -4660,6 +4878,13 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
         .gap(px(12.0))
         .border_t_1()
         .border_color(move || current_theme().divider)
+        .bg(move || {
+            if current_theme().is_dark {
+                Color(0x1717_1AE8)
+            } else {
+                Color(0xFAFA_FBEC)
+            }
+        })
         .child(
             view()
                 .flex_1()
@@ -4796,12 +5021,37 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                 ),
         );
 
-    view()
-        .flex_1()
-        .bg(move || current_theme().canvas)
-        .child(title_drag)
-        .child(center)
-        .child(action_bar)
+    if let Some(mesh) = ambient_mesh_shader() {
+        shader()
+            .source(mesh)
+            .uniform("mode", move || {
+                [
+                    if dark() { 1.0f32 } else { 0.0 },
+                    1.0,
+                    stage_ready.get() as f32,
+                    0.0,
+                ]
+            })
+            .on_layout(move |_: &nsh_core::Bounds<Points>| {
+                if stage_ready.get_untracked() == 0 {
+                    stage_ready.set(1);
+                }
+            })
+            .on_error(|e: &ShaderErrorEvent| eprintln!("SHADER_ERR(welcome_mesh): {}", e.message))
+            .flex_1()
+            .child(title_drag)
+            .child(center)
+            .child(action_bar)
+            .into_element()
+    } else {
+        view()
+            .flex_1()
+            .bg(move || current_theme().canvas)
+            .child(title_drag)
+            .child(center)
+            .child(action_bar)
+            .into_element()
+    }
 }
 
 fn welcome_keycap(key_sig: Signal<String>, caption: &'static str) -> impl IntoElement {
@@ -4830,8 +5080,8 @@ fn welcome_keycap(key_sig: Signal<String>, caption: &'static str) -> impl IntoEl
                         }
                     })
                     .font_family(UI_FONT)
-                    .text_size(px(10.5))
-                    .line_height(px(13.0))
+                    .text_size(px(11.0))
+                    .line_height(px(14.0))
                     .font_weight(FontWeight::MEDIUM)
                     .tabular_nums()
                     .text_color(move || current_theme().ink_secondary),
@@ -4840,8 +5090,8 @@ fn welcome_keycap(key_sig: Signal<String>, caption: &'static str) -> impl IntoEl
         .child(
             text(caption)
                 .font_family(UI_FONT)
-                .text_size(px(11.5))
-                .line_height(px(15.0))
+                .text_size(px(12.0))
+                .line_height(px(16.0))
                 .text_color(move || current_theme().ink_muted),
         )
 }
@@ -5190,7 +5440,6 @@ fn deep_cloud_card(draft: DraftState, on_save: Rc<dyn Fn()>) -> impl IntoElement
                 let on_sub_key = submit_cb(&on_save);
                 let on_sub_model = submit_cb(&on_save);
                 view()
-                    .child(inset_divider())
                     .child(kv_row(
                         "精译地址",
                         well_single_input(
@@ -5200,7 +5449,6 @@ fn deep_cloud_card(draft: DraftState, on_save: Rc<dyn Fn()>) -> impl IntoElement
                             on_sub_ep,
                         ),
                     ))
-                    .child(inset_divider())
                     .child(kv_row(
                         "精译密钥",
                         secret_input_row(
@@ -5217,7 +5465,6 @@ fn deep_cloud_card(draft: DraftState, on_save: Rc<dyn Fn()>) -> impl IntoElement
                             on_sub_key,
                         ),
                     ))
-                    .child(inset_divider())
                     .child(kv_row(
                         "精译模型",
                         well_single_input(
@@ -5471,14 +5718,14 @@ fn vocab_pane(
                                                             .flex_shrink(0.0)
                                                             .items_center()
                                                             .justify_center()
-                                                            .bg(move || current_theme().accent_soft)
+                                                            .bg(move || current_theme().btn)
                                                             .child(
                                                                 text(pos_text.clone())
                                                                     .font_family(UI_FONT)
                                                                     .text_size(px(11.0))
                                                                     .line_height(px(14.0))
                                                                     .font_weight(FontWeight::MEDIUM)
-                                                                    .text_color(move || current_theme().accent),
+                                                                    .text_color(move || current_theme().ink_secondary),
                                                             )
                                                     },
                                                 ))
@@ -5643,7 +5890,7 @@ fn hotkey_row(
     let is_rec = move || recording.get() == Some(field);
 
     view()
-        .h(px(40.0))
+        .h(px(36.0))
         .px(px(14.0))
         .flex_row()
         .items_center()
@@ -5652,7 +5899,7 @@ fn hotkey_row(
             text(title)
                 .font_family(UI_FONT)
                 .text_size(px(13.0))
-                .line_height(px(18.0))
+                .line_height(px(19.0))
                 .text_color(move || current_theme().ink),
         )
         .child(
@@ -5801,14 +6048,6 @@ fn hotkey_row(
                                                     Color(0xFFFF_FFFF)
                                                 }
                                             })
-                                            .shadow([BoxShadow {
-                                                offset_x: px(0.0),
-                                                offset_y: px(1.0),
-                                                blur: px(0.0),
-                                                spread: px(0.0),
-                                                color: Color(0x0000_0028),
-                                                inset: false,
-                                            }])
                                             .items_center()
                                             .justify_center()
                                             .child(
@@ -5995,6 +6234,7 @@ fn live_glass_preview() -> impl IntoElement {
     let radius = 18.0f32;
     let light_aim = signal(RESTING_AIM);
     let card_size = signal((336.0f32, 92.0f32));
+    let stage_ready = signal(0u32);
 
     let content = view()
         .px(px(16.0))
@@ -6059,6 +6299,7 @@ fn live_glass_preview() -> impl IntoElement {
                                 .font_family(UI_FONT)
                                 .text_size(px(11.0))
                                 .line_height(px(14.0))
+                                .letter_spacing(px(0.22))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(move || current_theme().ink_secondary),
                         ),
@@ -6067,7 +6308,7 @@ fn live_glass_preview() -> impl IntoElement {
                     text("不期而遇的美好；意外之喜")
                         .font_family(UI_FONT)
                         .text_size(px(14.0))
-                        .line_height(px(20.0))
+                        .line_height(px(22.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || current_theme().ink),
                 ),
@@ -6088,70 +6329,38 @@ fn live_glass_preview() -> impl IntoElement {
         .on_mouse_leave(move |_: &MouseEvent| {
             light_aim.set(RESTING_AIM);
         })
-        .shadow([
-            BoxShadow {
-                offset_x: px(0.0),
-                offset_y: px(12.0),
-                blur: px(28.0),
-                spread: px(-6.0),
-                color: Color(0x0000_0054),
-                inset: false,
-            },
-            BoxShadow {
-                offset_x: px(0.0),
-                offset_y: px(2.0),
-                blur: px(7.0),
-                spread: px(-1.0),
-                color: Color(0x0000_0026),
-                inset: false,
-            },
-        ]);
+        .shadow(shadow_card_light())
+        .dark(|s| s.shadow(shadow_card_dark()));
 
     let card_el = if let Some(s) = card_shader() {
+        let preview_u = move || {
+            let _ = stage_ready.get();
+            let dk = dark();
+            let mut u = card_uniforms_for(
+                dk,
+                Some(preview_levels(dk)),
+                radius,
+                true,
+                light_aim.get(),
+            );
+            u.params[1] = 24.0;
+            u.params[3] = 0.22;
+            u.light[0] = if dk { 0.52 } else { 0.52 };
+            u.light[1] = 0.20;
+            u.light[2] = if dk { 0.18 } else { 0.08 };
+            u
+        };
         card.child(
             shader()
                 .source(s)
-                .uniform("params", move || {
-                    card_uniforms_for(
-                        dark(),
-                        Some(preview_levels(dark())),
-                        radius,
-                        true,
-                        light_aim.get(),
-                    )
-                    .params
+                .uniform("params", move || preview_u().params)
+                .uniform("tone", move || preview_u().tone)
+                .uniform("light", move || preview_u().light)
+                .uniform("tint", move || preview_u().tint)
+                .uniform("aim", move || {
+                    let _ = stage_ready.get();
+                    light_aim.get()
                 })
-                .uniform("tone", move || {
-                    card_uniforms_for(
-                        dark(),
-                        Some(preview_levels(dark())),
-                        radius,
-                        true,
-                        light_aim.get(),
-                    )
-                    .tone
-                })
-                .uniform("light", move || {
-                    card_uniforms_for(
-                        dark(),
-                        Some(preview_levels(dark())),
-                        radius,
-                        true,
-                        light_aim.get(),
-                    )
-                    .light
-                })
-                .uniform("tint", move || {
-                    card_uniforms_for(
-                        dark(),
-                        Some(preview_levels(dark())),
-                        radius,
-                        true,
-                        light_aim.get(),
-                    )
-                    .tint
-                })
-                .uniform("aim", move || light_aim.get())
                 .on_error(|e: &ShaderErrorEvent| eprintln!("SHADER_ERR(preview_card): {}", e.message))
                 .w_full()
                 .rounded(px(radius))
@@ -6167,10 +6376,20 @@ fn live_glass_preview() -> impl IntoElement {
         shader()
             .source(mesh)
             .uniform("mode", move || {
-                [if dark() { 1.0f32 } else { 0.0 }, 0.0, 0.0, 0.0]
+                [
+                    if dark() { 1.0f32 } else { 0.0 },
+                    0.0,
+                    stage_ready.get() as f32,
+                    0.0,
+                ]
+            })
+            .on_layout(move |_: &nsh_core::Bounds<Points>| {
+                if stage_ready.get_untracked() == 0 {
+                    stage_ready.set(1);
+                }
             })
             .on_error(|e: &ShaderErrorEvent| eprintln!("SHADER_ERR(ambient_mesh): {}", e.message))
-            .h(px(124.0))
+            .h(px(130.0))
             .w_full()
             .rounded(px(14.0))
             .border_curve(BorderCurve::Continuous)
@@ -6565,9 +6784,9 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
                                     .justify_center()
                                     .bg(move || {
                                         if popup_state.glass_dark.get() {
-                                            Color(0x3291_FF2E)
+                                            Color(0xFFFF_FF18)
                                         } else {
-                                            Color(0x007A_FF1A)
+                                            Color(0x0000_000E)
                                         }
                                     })
                                     .child(
@@ -6578,9 +6797,9 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(move || {
                                                 if popup_state.glass_dark.get() {
-                                                    Color(0x93C5_FDFF)
+                                                    Color(0xF5F5_F7CC)
                                                 } else {
-                                                    Color(0x0066_D6FF)
+                                                    Color(0x1D1D_1FB8)
                                                 }
                                             }),
                                     )
@@ -6590,7 +6809,7 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
                             text(move || parsed().meaning)
                                 .font_family(UI_FONT)
                                 .text_size(px(15.0))
-                                .line_height(px(22.0))
+                                .line_height(px(24.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(move || {
                                     if popup_state.glass_dark.get() {
@@ -6605,7 +6824,7 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
                     text(move || popup_state.text.get())
                         .font_family(UI_FONT)
                         .text_size(px(15.0))
-                        .line_height(px(22.0))
+                        .line_height(px(24.0))
                         .text_color(move || {
                             if popup_state.fsm.get() == PopupFsm::Error {
                                 if popup_state.glass_dark.get() {
@@ -6639,24 +6858,8 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
         .on_mouse_leave(move |_: &MouseEvent| {
             light_aim.set(RESTING_AIM);
         })
-        .shadow([
-            BoxShadow {
-                offset_x: px(0.0),
-                offset_y: px(10.0),
-                blur: px(28.0),
-                spread: px(-6.0),
-                color: Color(0x0000_0058),
-                inset: false,
-            },
-            BoxShadow {
-                offset_x: px(0.0),
-                offset_y: px(2.0),
-                blur: px(7.0),
-                spread: px(-2.0),
-                color: Color(0x0000_002E),
-                inset: false,
-            },
-        ])
+        .shadow(shadow_card_light())
+        .dark(|s| s.shadow(shadow_card_dark()))
         .windows_backdrop(move || {
             if popup_state.monitor_backdrop.get().is_none()
                 && popup_state.backdrop.get().is_none()
@@ -6800,19 +7003,13 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
                     })
                     .bg(move || {
                         if popup_state.glass_dark.get() {
-                            Color(0x181B_24EB)
+                            Color(0x1E1E_21EB)
                         } else {
                             Color(0xFFFF_FFF0)
                         }
                     })
-                    .shadow([BoxShadow {
-                        offset_x: px(0.0),
-                        offset_y: px(2.0),
-                        blur: px(8.0),
-                        spread: px(0.0),
-                        color: Color(0x0000_0028),
-                        inset: false,
-                    }])
+                    .shadow(shadow_pill_light())
+                    .dark(|s| s.shadow(shadow_pill_dark()))
                     .items_center()
                     .justify_center()
                     .pointer_events(PointerEvents::None)
@@ -7091,19 +7288,14 @@ fn show_toggle(sig: Signal<bool>) {
 
 fn grouped_card() -> View {
     view()
+        .py(px(4.0))
+        .gap(px(1.0))
         .rounded(px(12.0))
         .border_curve(BorderCurve::Continuous)
         .bg(move || current_theme().card)
         .border_1()
         .border_color(move || current_theme().card_border)
         .overflow_hidden()
-}
-
-fn inset_divider() -> View {
-    view()
-        .h(px(1.0))
-        .mx(px(14.0))
-        .bg(move || current_theme().divider)
 }
 
 fn skeleton_pill(width_ratio: f32, is_dark: Signal<bool>) -> View {
@@ -7127,7 +7319,7 @@ fn row_label(label: &'static str) -> Text {
         .w(px(74.0))
         .flex_shrink(0.0)
         .text_size(px(13.0))
-        .line_height(px(18.0))
+        .line_height(px(19.0))
         .text_color(move || current_theme().ink_secondary)
 }
 
@@ -7405,7 +7597,7 @@ fn switch_row(
     on_toggle: impl Fn(bool) + 'static,
 ) -> impl IntoElement {
     view()
-        .h(px(40.0))
+        .h(px(36.0))
         .px(px(14.0))
         .flex_row()
         .items_center()
@@ -7414,7 +7606,7 @@ fn switch_row(
             text(title)
                 .font_family(UI_FONT)
                 .text_size(px(13.0))
-                .line_height(px(18.0))
+                .line_height(px(19.0))
                 .text_color(move || current_theme().ink),
         )
         .child(
@@ -7449,14 +7641,8 @@ fn switch_row(
                     s.size(px(18.0))
                         .rounded_full()
                         .bg(Color(0xFFFF_FFFF))
-                        .shadow([BoxShadow {
-                            offset_x: px(0.0),
-                            offset_y: px(1.0),
-                            blur: px(3.0),
-                            spread: px(0.0),
-                            color: Color(0x0000_0038),
-                            inset: false,
-                        }])
+                        .shadow(shadow_thumb_light())
+                        .dark(|s| s.shadow(shadow_thumb_dark()))
                         .translate_x(move || if checked.get() { px(16.0) } else { px(0.0) })
                         .transition_transform()
                         .duration(move || motion_ms(180.0))

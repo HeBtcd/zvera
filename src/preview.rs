@@ -223,7 +223,11 @@ fn PreviewApp() -> impl IntoElement {
     let ob_cmd_copied = signal(false);
 
     spawn(async move {
-        sleep_ms(1600).await;
+        sleep_ms(1000).await;
+        settings_tab.set(SettingsTab::Service);
+        sleep_ms(180).await;
+        settings_tab.set(SettingsTab::General);
+        sleep_ms(900).await;
         capture_own_window(
             "QT-Preview-Settings",
             &out_dir.join("settings_dark_general.png"),
@@ -325,7 +329,11 @@ fn PreviewApp() -> impl IntoElement {
         ob_ollama_models.set(vec!["qwen2.5:3b".to_string(), "qwen2.5:7b".to_string()]);
         ob_footer.set(String::new());
         onboarding_open.set(true);
-        sleep_ms(1200).await;
+        sleep_ms(500).await;
+        ob_mode.set(OnboardingMode::Cloud);
+        sleep_ms(160).await;
+        ob_mode.set(OnboardingMode::Local);
+        sleep_ms(900).await;
         capture_own_window(
             "QT-Preview-Onboarding",
             &out_dir.join("onboarding_dark_local.png"),

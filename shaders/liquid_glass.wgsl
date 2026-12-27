@@ -132,7 +132,7 @@ fn shade(uv: vec2f) -> vec4f {
     if (cover <= 0.0) {
         let outer_line = face_line(d, 0.9, px)
             * hairline_amt * mix(0.55, 1.0, flank);
-        return vec4f(0.0, 0.0, 0.0, clamp(outer_line, 0.0, 0.65));
+        return vec4f(0.0, 0.0, 0.0, clamp(outer_line, 0.0, 0.30));
     }
 
     let within = max(-d, 0.0);
@@ -144,7 +144,7 @@ fn shade(uv: vec2f) -> vec4f {
     var out_alpha: f32 = 1.0;
 
     if (has_backdrop) {
-        let pull_pt = min(half_min * 0.24, 18.0) * depth_norm;
+        let pull_pt = min(half_min * 0.28, bezel * 1.05) * depth_norm;
         let inv_size = vec2f(1.0) / size;
         let base_uv = clamp(uv - n * pull_pt * inv_size, vec2f(0.001), vec2f(0.999));
 
@@ -167,7 +167,7 @@ fn shade(uv: vec2f) -> vec4f {
                 sample_backdrop(blue_uv).b
             );
             let edge_mix = 1.0 - within / max(bezel, 1.0);
-            frost = mix(frost, prism, edge_mix * 0.22);
+            frost = mix(frost, prism, edge_mix * 0.38);
         }
 
         let luma = face_luma(frost);
@@ -216,7 +216,7 @@ fn shade(uv: vec2f) -> vec4f {
     seen = min(seen + vec3f(rim_light), vec3f(1.0));
 
     let border_dark = face_line(-d, 0.9 * max(px, 0.7), px)
-        * select(0.11, 0.22, is_dark)
+        * select(0.035, 0.09, is_dark)
         * (0.45 + 0.55 * flank);
     seen = seen * (1.0 - border_dark);
 

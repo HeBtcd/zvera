@@ -75,67 +75,98 @@ struct Uniforms {
     mode: vec4f,
 }
 
-fn ribbon_glow(p: vec2f, amp: f32, freq: f32, phase: f32, y_off: f32, width: f32) -> f32 {
-    let curve = y_off + amp * sin(p.x * freq + phase);
-    let d = abs(p.y - curve);
-    return exp(-(d * d) / max(width * width, 1e-4));
+fn ribbon_layer(r: f32, r0: f32, hw: f32, edge_w: f32) -> vec2f {
+    let d = r - r0;
+    let body = exp(-(d * d) / max(hw * hw, 1e-4));
+    let rim_a = exp(-pow(abs(d - hw * 0.68), 2.0) / max(edge_w * edge_w, 1e-5));
+    let rim_b = exp(-pow(abs(d + hw * 0.68), 2.0) / max(edge_w * edge_w, 1e-5)) * 0.72;
+    let core = exp(-pow(abs(d - hw * 0.14), 2.0) / max(edge_w * edge_w * 2.8, 1e-5)) * 0.42;
+    return vec2f(body, rim_a + rim_b + core);
 }
 
-fn ridge_line(p: vec2f, amp: f32, freq: f32, phase: f32, y_off: f32, width: f32) -> f32 {
-    let curve = y_off + amp * sin(p.x * freq + phase);
-    let d = abs(p.y - curve);
-    return smoothstep(width * 2.2, width * 0.25, d);
-}
+fn sample_flutes(r: f32, phi: f32, is_welcome: bool) -> vec2f {
+    let w1 = 0.052 * sin(2.0 * phi + 0.45) + 0.022 * cos(3.0 * phi - 0.60);
+    let w2 = 0.044 * sin(2.0 * phi + 1.15) - 0.018 * cos(3.0 * phi + 0.35);
+    let hw = select(0.115, 0.095, is_welcome);
+    let ew = select(0.011, 0.0095, is_welcome);
+    let base = select(0.68, 0.72, is_welcome);
+    let step = select(0.185, 0.135, is_welcome);
 
-fn rect_mask(uv: vec2f, x0: f32, x1: f32, y0: f32, y1: f32) -> f32 {
-    let px = 0.006;
-    let mx = smoothstep(x0 - px, x0 + px, uv.x) * (1.0 - smoothstep(x1 - px, x1 + px, uv.x));
-    let my = smoothstep(y0 - px, y0 + px, uv.y) * (1.0 - smoothstep(y1 - px, y1 + px, uv.y));
-    return mx * my;
+    let l0 = ribbon_layer(r, base + w1, hw * 0.92, ew);
+    let l1 = ribbon_layer(r, base + step + w2, hw * 1.05, ew * 1.05);
+    let l2 = ribbon_layer(r, base + step * 2.0 + w1 * 0.85, hw * 1.12, ew * 1.15);
+    let l3 = ribbon_layer(r, base + step * 3.0 + w2 * 0.90, hw * 1.18, ew * 1.25);
+    let l4 = ribbon_layer(r, base + step * 4.0 + w1 * 0.70, hw * 1.25, ew * 1.40);
+
+    let body = l0.x * 0.78 + l1.x * 0.95 + l2.x * 0.92 + l3.x * 0.84 + l4.x * 0.68;
+    let rim = l0.y * 0.88 + l1.y * 1.00 + l2.y * 0.86 + l3.y * 0.68 + l4.y * 0.50;
+    return vec2f(body, rim);
 }
 
 fn shade(uv: vec2f) -> vec4f {
     let is_dark = uniforms.mode.x > 0.5;
+    let is_welcome = uniforms.mode.y > 0.5;
     let aspect = nsh.size.x / max(nsh.size.y, 1.0);
     let p0 = vec2f((uv.x - 0.5) * aspect, uv.y - 0.5);
-    let c = cos(-0.28);
-    let s = sin(-0.28);
-    let p = vec2f(c * p0.x - s * p0.y, s * p0.x + c * p0.y);
 
-    let r1 = ribbon_glow(p, 0.34, 1.15, 0.4, -0.18, 0.19);
-    let r2 = ribbon_glow(p, 0.30, 1.25, 1.5, 0.22, 0.21);
-    let r3 = ribbon_glow(p, 0.24, 1.45, -0.7, 0.04, 0.16);
-    let l1 = ridge_line(p, 0.34, 1.15, 0.4, -0.18, 0.012);
-    let l2 = ridge_line(p, 0.30, 1.25, 1.5, 0.22, 0.014);
-    let l3 = ridge_line(p, 0.24, 1.45, -0.7, 0.04, 0.010);
+    let ang = select(-0.28, -0.34, is_welcome);
+    let ca = cos(ang);
+    let sa = sin(ang);
+    let q = vec2f(ca * p0.x - sa * p0.y, sa * p0.x + ca * p0.y);
+
+    let ax_inv = select(0.62, 0.90, is_welcome);
+    let ay_inv = select(1.48, 1.26, is_welcome);
+    let qp = q * vec2f(ax_inv, ay_inv);
+    let r = length(qp);
+    let phi = atan2(qp.y, qp.x);
+
+    let curve_wt = 0.55 + 0.45 * abs(sin(2.0 * phi - 0.2));
+    let disp = select(0.0065, 0.0055, is_welcome) * curve_wt;
+    let f_r = sample_flutes(r - disp, phi, is_welcome);
+    let f_g = sample_flutes(r, phi, is_welcome);
+    let f_b = sample_flutes(r + disp, phi, is_welcome);
+
+    let rim_rgb = vec3f(f_r.y, f_g.y, f_b.y);
+    let body = clamp(f_g.x, 0.0, 1.35);
+
+    let dir_key = 0.58 + 0.42 * cos(phi + 0.85);
+    let dir_fill = 0.45 + 0.55 * sin(2.0 * phi - 0.4);
+    let pocket_c = exp(-pow(sin(phi + 0.55), 2.0) / 0.14) * smoothstep(0.65, 1.05, r);
+    let pocket_v = exp(-pow(sin(phi - 0.65), 2.0) / 0.14) * smoothstep(0.70, 1.15, r);
 
     var col: vec3f;
     if (is_dark) {
-        col = mix(vec3f(0.020, 0.027, 0.048), vec3f(0.032, 0.042, 0.072), uv.y);
-        col = col + vec3f(0.24, 0.30, 0.44) * r1 * 0.48;
-        col = col + vec3f(0.18, 0.26, 0.46) * r2 * 0.44;
-        col = col + vec3f(0.32, 0.36, 0.46) * r3 * 0.26;
-        col = col + vec3f(0.76, 0.84, 0.96) * l1 * 0.34;
-        col = col + vec3f(0.56, 0.72, 0.95) * l2 * 0.26;
-        col = col + vec3f(0.84, 0.88, 0.96) * l3 * 0.20;
-        let center_dim = 1.0 - 0.35 * exp(-dot(p0 * vec2f(0.8, 1.4), p0 * vec2f(0.8, 1.4)) * 2.2);
-        col = col * center_dim;
-    } else {
-        col = mix(vec3f(0.925, 0.935, 0.958), vec3f(0.875, 0.892, 0.928), uv.y);
-        col = mix(col, vec3f(0.74, 0.80, 0.90), r1 * 0.55);
-        col = mix(col, vec3f(0.78, 0.84, 0.94), r2 * 0.48);
-        col = mix(col, vec3f(0.98, 0.985, 1.0), l1 * 0.55 + l3 * 0.38);
-        col = mix(col, vec3f(0.60, 0.70, 0.86), l2 * 0.32);
-    }
+        let base_dark = select(
+            mix(vec3f(0.044, 0.045, 0.050), vec3f(0.062, 0.064, 0.072), uv.y),
+            mix(vec3f(0.040, 0.041, 0.046), vec3f(0.056, 0.058, 0.066), uv.y),
+            is_welcome
+        );
+        col = base_dark;
+        let glass_slate = vec3f(0.095, 0.102, 0.120) * body * (0.48 + 0.52 * dir_key);
+        let silver_spec = rim_rgb * vec3f(0.92, 0.94, 0.98) * (0.42 + 0.48 * dir_key) * (0.72 + 0.28 * dir_fill);
+        let spec_col = select(silver_spec * 0.58, silver_spec * 0.42, is_welcome);
+        col = col + glass_slate * select(0.82, 0.68, is_welcome) + spec_col;
 
-    let ink = select(vec3f(0.18, 0.21, 0.28), vec3f(0.86, 0.90, 0.96), is_dark);
-    let line_alpha = select(0.08, 0.09, is_dark);
-    let lines = rect_mask(uv, 0.08, 0.42, 0.20, 0.235)
-        + rect_mask(uv, 0.08, 0.60, 0.36, 0.395)
-        + rect_mask(uv, 0.08, 0.54, 0.52, 0.555)
-        + rect_mask(uv, 0.08, 0.64, 0.68, 0.715)
-        + rect_mask(uv, 0.08, 0.46, 0.82, 0.855);
-    col = mix(col, ink, clamp(lines, 0.0, 1.0) * line_alpha);
+        let disp_amp = select(0.14, 0.10, is_welcome);
+        col = col + vec3f(0.38, 0.64, 0.96) * pocket_c * (0.22 + rim_rgb.b * 0.42) * disp_amp;
+        col = col + vec3f(0.58, 0.52, 0.92) * pocket_v * (0.18 + rim_rgb.b * 0.36) * disp_amp;
+
+        let oval_keep = smoothstep(select(0.44, 0.52, is_welcome), select(0.74, 0.84, is_welcome), r);
+        col = mix(base_dark, col, select(0.32 + 0.68 * oval_keep, oval_keep, is_welcome));
+    } else {
+        let base_light = mix(vec3f(0.976, 0.978, 0.984), vec3f(0.946, 0.950, 0.962), uv.y);
+        col = base_light;
+        let glass_cool = vec3f(0.84, 0.86, 0.90);
+        let bright_rim = vec3f(1.0, 1.0, 1.0);
+        let att = select(1.0, 0.82, is_welcome);
+        col = mix(col, glass_cool, clamp(body * 0.34 * dir_key * att, 0.0, 0.52));
+        col = mix(col, bright_rim, clamp(f_g.y * 0.88 * att, 0.0, 0.95));
+        col = mix(col, vec3f(0.68, 0.80, 0.98), clamp(pocket_c * f_b.y * 0.28 * att, 0.0, 0.34));
+        col = mix(col, vec3f(0.76, 0.72, 0.96), clamp(pocket_v * f_b.y * 0.22 * att, 0.0, 0.28));
+
+        let oval_keep = smoothstep(select(0.44, 0.52, is_welcome), select(0.74, 0.84, is_welcome), r);
+        col = mix(base_light, col, select(0.34 + 0.66 * oval_keep, oval_keep, is_welcome));
+    }
 
     return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
 }
@@ -301,7 +332,7 @@ pub fn card_uniforms_with_aim(
         let mut lift = 0.09;
         let mut gain = 0.40;
         let mut curve = 0.24;
-        let mut sat = 1.32;
+        let mut sat = 1.14;
         lift *= 1.0 - veil;
         gain *= 1.0 - veil;
         curve *= 1.0 - veil;
@@ -309,15 +340,15 @@ pub fn card_uniforms_with_aim(
         GlassCardUniforms {
             params: [radius, 18.0, frost_sigma, 0.09],
             tone: [lift, gain, curve, sat],
-            light: [0.42, 0.14, 0.30, 1.0],
-            tint: [0.10, 0.11, 0.15, if has_backdrop { 1.0 } else { 0.0 }],
+            light: [0.42, 0.14, 0.16, 1.0],
+            tint: [0.125, 0.125, 0.132, if has_backdrop { 1.0 } else { 0.0 }],
             aim,
         }
     } else {
         let mut lift = 0.66;
         let mut gain = 0.36;
         let mut curve = 0.04;
-        let mut sat = 1.24;
+        let mut sat = 1.16;
         lift = lift * (1.0 - veil) + veil;
         gain *= 1.0 - veil;
         curve *= 1.0 - veil;
@@ -325,8 +356,8 @@ pub fn card_uniforms_with_aim(
         GlassCardUniforms {
             params: [radius, 18.0, frost_sigma, 0.09],
             tone: [lift, gain, curve, sat],
-            light: [0.38, 0.15, 0.24, 0.0],
-            tint: [0.975, 0.985, 1.0, if has_backdrop { 1.0 } else { 0.0 }],
+            light: [0.38, 0.15, 0.07, 0.0],
+            tint: [0.985, 0.988, 0.996, if has_backdrop { 1.0 } else { 0.0 }],
             aim,
         }
     }
@@ -421,6 +452,13 @@ pub fn icon_book(color: &str) -> ImageSrc {
 pub fn icon_server(color: &str) -> ImageSrc {
     ImageSrc::svg_markup(&format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>"#
+    ))
+}
+
+pub fn icon_mark_themed(is_dark: bool) -> ImageSrc {
+    let color = if is_dark { "#EDEDEF" } else { "#18181B" };
+    ImageSrc::svg_markup(&format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none"><g stroke="{color}" stroke-width="40.0" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M72.0 122.5 C120.9 149.7 131.7 161.0 199.7 126.9 C212.2 120.6 275.1 88.6 292.6 130.9"/><path d="M292.6 130.9 C302.9 155.9 288.1 186.0 263.5 213.6"/><path d="M177.7 280.0 C160.5 289.1 145.0 294.6 134.6 295.1"/><path d="M134.6 295.1 C98.6 296.6 80.6 239.2 121.4 218.0"/><path d="M121.4 218.0 C157.8 199.0 199.6 230.4 246.7 265.9"/><path d="M336.6 324.1 C350.6 330.5 365.0 335.2 379.8 337.4"/><path d="M379.8 337.4 C429.3 344.8 452.6 318.9 431.2 262.4 C421.2 236.2 390.5 173.7 352.2 189.4"/><path d="M352.2 189.4 C303.2 209.6 287.1 341.0 249.0 401.7"/></g></svg>"#
     ))
 }
 
