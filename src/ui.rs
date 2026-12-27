@@ -1256,7 +1256,7 @@ fn build_popup_window(ctx: &AppCtx) -> impl IntoElement {
             let pop_open = c.popup.open;
             bind_window_bounds_smooth(desktop::current_window(), c.popup.bounds, move || pop_open.get(), POPUP_SHADOW_INSET);
             let (c1, c2, c3, c4, c5, c6) = (c.clone(), c.clone(), c.clone(), c.clone(), c.clone(), c.clone());
-            render_popup_card(
+            let body = render_popup_card(
                 c.popup,
                 PopupActions {
                     on_speak: Rc::new(move || speak_text(&c1.popup.source.get_untracked())),
@@ -1282,7 +1282,8 @@ fn build_popup_window(ctx: &AppCtx) -> impl IntoElement {
                         let next = !c5.popup.pinned.get_untracked();
                         c5.popup.pinned.set(next);
                         c5.hook_shared.popup_pinned.store(next, Ordering::Release);}),
-                    on_close: Rc::new(move || c6.hide_popup()),},)})}
+                    on_close: Rc::new(move || c6.hide_popup()),},);
+            body})}
 fn build_direct_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
     desktop::window()
@@ -1299,15 +1300,17 @@ fn build_direct_window(ctx: &AppCtx) -> impl IntoElement {
                 let bsig = c.direct.bounds;
                 effect(move || {
                     if let Some(b) = bsig.get() {
-                        let f = b.expand(POPUP_SHADOW_INSET);
+                        let base_h = (452.0 - (POPUP_SHADOW_INSET * 2) as f32).max(60.0) as i32;
+                        let fixed = Bounds { left: b.left, top: b.top, right: b.right, bottom: b.top + base_h };
+                        let f = fixed.expand(POPUP_SHADOW_INSET);
                         win.set_bounds(WindowFrame {
-                            x: Some(px(f.left as f32)), y: Some(px(f.top as f32)), width: Some(px(f.width() as f32)), height: Some(px(452.0)),
+                            x: Some(px(f.left as f32)), y: Some(px(f.top as f32)), width: Some(px(f.width() as f32)), height: Some(px(f.height() as f32)),
                             animated: Some(false),});}});
                 let c_sub = c.clone();
                 let c_spk = c.clone();
                 let c_cp = c.clone();
                 let c_cls = c.clone();
-                render_direct_input_card(c.direct, move |s| {
+                let body = render_direct_input_card(c.direct, move |s| {
                     c_sub.direct.query.set(s.to_string());
                     c_sub.direct.copied.set(false);
                     if let Some(d) = dict::lookup(s) {
@@ -1324,7 +1327,8 @@ fn build_direct_window(ctx: &AppCtx) -> impl IntoElement {
                 }, move || speak_text(&c_spk.direct.query.get_untracked()), move || {
                     write_clipboard_cmd(&c_cp.direct.result.get_untracked());
                     c_cp.direct.copied.set(true);
-                }, move || c.direct.open.set(false))}})}
+                }, move || c.direct.open.set(false));
+                body}})}
 fn build_live_ocr_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
     desktop::window()
@@ -1337,7 +1341,7 @@ fn build_live_ocr_window(ctx: &AppCtx) -> impl IntoElement {
             let c_close = c.clone();
             let dark = move || c.live_ocr.glass_dark.get();
             let m = motion().entering(card_enter_spec(6.0, 0.94));
-            view().flex_1().p(px(POPUP_SHADOW_INSET as f32)).bind_motion(&m)
+            let body = view().flex_1().p(px(POPUP_SHADOW_INSET as f32)).bind_motion(&m)
                 .child(
                     view().w_full()
                         .min_h(px(64.0))
@@ -1359,7 +1363,8 @@ fn build_live_ocr_window(ctx: &AppCtx) -> impl IntoElement {
                                         .child(ui_t("Live", 11.0, 580, move || if dark() { Color(0xEFEF_F1AA) } else { Color(0x1818_1B99) })),)
                                 .child(popup_icon_btn("Close", move || icon_close(if dark() { "#A1A1AA" } else { "#71717A" }), move || {
                                     let _ = c_close.tx.send(UiEvent::LiveOcrStop);})),)
-                        .child(ui_t(move || c.live_ocr.text.get(), 13.5, 450, move || if dark() { Color(0xEFEF_F1FF) } else { Color(0x1818_1BFF) })),)})}
+                        .child(ui_t(move || c.live_ocr.text.get(), 13.5, 450, move || if dark() { Color(0xEFEF_F1FF) } else { Color(0x1818_1BFF) })),);
+            body})}
 fn build_bubble_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
     let outer = (BUBBLE_SIZE + BUBBLE_SHADOW_INSET * 2) as f32;
