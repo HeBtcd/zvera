@@ -1,17 +1,7 @@
 use crate::glass::RESTING_AIM;
-use crate::layout::{Bounds, POPUP_SHADOW_INSET};
-use crate::ui::{BUBBLE_SHADOW_INSET, REWRITE_PILL_SHADOW_INSET};
+use crate::layout::Bounds;
 use std::env;
 use std::sync::OnceLock;
-
-pub const FLOATING_WINDOW_TITLES: &[&str] = &[
-    "zvera-popup",
-    "zvera-direct-input",
-    "zvera-live-ocr",
-    "zvera-bubble",
-    "zvera-ocr-overlay",
-    "zvera-rewrite-pill",
-];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StageContract {
@@ -161,29 +151,6 @@ pub fn scaled_card_bounds(b: Bounds, scale: f32) -> Bounds {
     scaled_frame(b, 0, scale)
 }
 
-pub fn self_audit_json() -> String {
-    let c = current();
-    let aim = c.light_aim.unwrap_or(RESTING_AIM);
-    let titles = FLOATING_WINDOW_TITLES
-        .iter()
-        .map(|t| format!("\"{}\"", t))
-        .collect::<Vec<_>>()
-        .join(",");
-    format!(
-        "{{\"window_titles\":[{}],\"shadow_insets\":{{\"popup\":{},\"bubble\":{},\"rewrite_pill\":{}}},\"no_shadow\":{},\"ui_scale\":{:.3},\"resting_aim\":[{:.4},{:.4},{:.4},{:.4}],\"idle_gpu_zero\":true}}",
-        titles,
-        POPUP_SHADOW_INSET,
-        BUBBLE_SHADOW_INSET,
-        REWRITE_PILL_SHADOW_INSET,
-        c.no_shadow,
-        c.ui_scale,
-        aim[0],
-        aim[1],
-        aim[2],
-        aim[3]
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,17 +214,5 @@ mod tests {
         assert!(c.no_shadow);
         assert_eq!(c.ui_scale, 2.0);
         assert!(c.light_aim.is_some());
-    }
-
-    #[test]
-    fn self_audit_json_lists_all_floating_titles_and_insets() {
-        let j = self_audit_json();
-        for t in FLOATING_WINDOW_TITLES {
-            assert!(j.contains(t), "missing {t} in {j}");
-        }
-        assert!(j.contains("\"popup\":44"));
-        assert!(j.contains("\"bubble\":28"));
-        assert!(j.contains("\"rewrite_pill\":28"));
-        assert!(j.contains("\"idle_gpu_zero\":true"));
     }
 }

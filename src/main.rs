@@ -166,10 +166,6 @@ fn run_bench() -> ExitCode {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     stage_contract::init_from_args(&args);
-    if args.iter().any(|a| a == "--check-stage-contract") {
-        println!("{}", stage_contract::self_audit_json());
-        return ExitCode::SUCCESS;
-    }
     if args.iter().any(|a| a == "--bench") {
         return run_bench();
     }
