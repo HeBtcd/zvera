@@ -8,6 +8,7 @@ mod glass;
 mod hooks;
 mod layout;
 mod local_llm;
+mod motion;
 mod ocr;
 mod preview;
 mod translator;
@@ -43,17 +44,25 @@ fn run_bench() -> ExitCode {
     ];
     let pdf_sample = "Transformer archi-\ntectures achieve remark-\nable accuracy on\nmachine translation.\n\nSecond para-\ngraph explains how atten-\ntion replaces recur-\nrence in modern models.\n".repeat(12);
     let bgra = vec![120u8; 640 * 120 * 4];
+    let bgra_420 = vec![120u8; 420 * 120 * 4];
+    let mut rgba_420 = vec![0u8; 420 * 120 * 4];
     let pads = [0usize, 64, 512, 2048, 8192];
 
     println!("zvera --bench (5 randomized-env runs, dict={} entries)", dict::entry_count());
     let mut d_cold = Vec::new();
     let mut d_hot = Vec::new();
+    let mut d_hot_arc = Vec::new();
     let mut d_pdf = Vec::new();
     let mut d_cache = Vec::new();
     let mut d_hash = Vec::new();
     let mut d_tts = Vec::new();
     let mut d_tray = Vec::new();
+    let mut d_icon = Vec::new();
+    let mut d_levels = Vec::new();
+    let mut d_swiz = Vec::new();
+    let mut d_dyn = Vec::new();
     translator::cache_put(translator::TranslateMode::Standard, "bench_q", "gtx", "测试");
+    let _ = glass::icon_copy("#EFEFF1");
 
     for &pad in &pads {
         env::set_var("ZVERA_BENCH_PAD", "p".repeat(pad));
@@ -66,10 +75,16 @@ fn run_bench() -> ExitCode {
         assert!(hits >= 40);
 
         let t1 = Instant::now();
-        for _ in 0..1000 {
+        for _ in 0..5000 {
             let _ = dict::lookup("serendipity");
         }
-        d_hot.push(t1.elapsed().as_secs_f64() * 1_000_000.0 / 1000.0);
+        d_hot.push(t1.elapsed().as_secs_f64() * 1_000_000.0 / 5000.0);
+
+        let t1a = Instant::now();
+        for _ in 0..5000 {
+            let _ = dict::lookup_arc("serendipity");
+        }
+        d_hot_arc.push(t1a.elapsed().as_secs_f64() * 1_000_000.0 / 5000.0);
 
         let t2 = Instant::now();
         for _ in 0..200 {
@@ -99,16 +114,47 @@ fn run_bench() -> ExitCode {
             let _ = include_bytes!("../assets/tray-32.rgba").len();
         }
         d_tray.push(t6.elapsed().as_secs_f64() * 1_000_000.0 / 1000.0);
+
+        let t7 = Instant::now();
+        for _ in 0..5000 {
+            let _ = glass::icon_copy("#EFEFF1");
+        }
+        d_icon.push(t7.elapsed().as_secs_f64() * 1_000_000.0 / 5000.0);
+
+        let t8 = Instant::now();
+        for _ in 0..1000 {
+            let _ = glass::measure_levels(&bgra_420, 420, 120);
+        }
+        d_levels.push(t8.elapsed().as_secs_f64() * 1_000_000.0 / 1000.0);
+
+        let t9 = Instant::now();
+        for _ in 0..200 {
+            backdrop_capture::swizzle_bgra_to_rgba(&bgra_420, &mut rgba_420);
+        }
+        d_swiz.push(t9.elapsed().as_secs_f64() * 1_000_000.0 / 200.0);
+
+        let mut aim_s = motion::AimSpring::new(glass::RESTING_AIM);
+        aim_s.set_target([0.7071, -0.7071, 0.55, 0.0]);
+        let t10 = Instant::now();
+        for _ in 0..5000 {
+            let _ = std::hint::black_box(aim_s.advance(1.0 / 60.0));
+        }
+        d_dyn.push(t10.elapsed().as_secs_f64() * 1_000_000.0 / 5000.0);
     }
     env::remove_var("ZVERA_BENCH_PAD");
 
     fmt_dist("dict::lookup (mixed 42)", d_cold, "ms/word");
     fmt_dist("dict::lookup (hot LRU)", d_hot, "us/word");
+    fmt_dist("dict::lookup_arc (hot)", d_hot_arc, "us/word");
     fmt_dist("normalize_pdf_text (2KB)", d_pdf, "us/call");
     fmt_dist("lru_cache_get (hit)", d_cache, "us/hit");
     fmt_dist("frame_diff_hash (640x120)", d_hash, "us/frame");
     fmt_dist("tts_enqueue (warm SAPI)", d_tts, "us/call");
     fmt_dist("tray_icon_bytes (baked)", d_tray, "us/load");
+    fmt_dist("svg_icon_cache (hit)", d_icon, "us/hit");
+    fmt_dist("measure_levels (420x120)", d_levels, "us/call");
+    fmt_dist("swizzle_bgra_rgba (420x120)", d_swiz, "us/frame");
+    fmt_dist("dynamics_aim_step (3-axis)", d_dyn, "us/frame");
 
     if let Ok(exe) = env::current_exe().and_then(std::fs::metadata) {
         println!("EXE_BYTES: {} ({:.2} MB)", exe.len(), exe.len() as f64 / 1048576.0);

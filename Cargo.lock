@@ -445,6 +445,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "dynamics"
+version = "0.0.0"
+source = "git+https://github.com/HeBtcd/dynamics.git#b1c0462517a4f685c4ca9e9f25648fbacecbb428"
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3375,6 +3380,7 @@ dependencies = [
 name = "zvera"
 version = "0.2.0"
 dependencies = [
+ "dynamics",
  "flate2",
  "nsh-base",
  "nsh-core",

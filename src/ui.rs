@@ -8,7 +8,7 @@ use crate::extractor::{
     current_cursor_pos, extract_for_rewrite, extract_selection, monitor_layout_at,
     normalize_pdf_text, prewarm_uia, replace_selection_text, SelectionFact,};
 use crate::glass::{
-    aim_from_cursor, ambient_mesh_shader, card_shader, card_uniforms, card_uniforms_with_aim,
+    aim_from_cursor, ambient_mesh_shader, card_shader, card_uniforms_with_aim,
     choose_glass_dark, icon_book, icon_brand_mark, icon_check, icon_close, icon_copy,
     icon_external, icon_eye, icon_mark_themed, icon_pin, icon_refresh, icon_search,
     icon_sliders, icon_sparkles, icon_star, icon_volume, icon_wrench, pill_shader,
@@ -18,6 +18,7 @@ use crate::layout::{compute_popup_rect, grow_height_downward, Bounds, POPUP_SHAD
 use crate::local_llm::{
     detect_local_backend, probe_local_llm, start_local_llm, stop_local_llm, DetectedLocal,
     LocalLlmState,};
+use crate::motion::{AimSpring, BoundsSpring};
 use crate::ocr::{capture_and_ocr_region, capture_region_hash, recognize_bgra_owned};
 use crate::translator::{
     classify_query, fetch_ollama_models, is_local_url, parse_dict_result, prewarm_tts,
@@ -33,7 +34,7 @@ use nsh_core::element::desktop::{self, MenuItem, WindowRef};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use nsh_core::{
-    Color, Cursor, KeyCapture, KeyEvent, LiveRegion, MouseEvent, PointerEvents, PressEvent, ResizeMode,};
+    Color, Cursor, KeyCapture, KeyEvent, LiveRegion, MouseEvent, PointerEvents, PressEvent,};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -42,11 +43,11 @@ use std::thread;
 use std::time::Duration;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 pub(crate) const BUBBLE_SIZE: i32 = 34;
-pub(crate) const BUBBLE_SHADOW_INSET: i32 = 12;
+pub(crate) const BUBBLE_SHADOW_INSET: i32 = 28;
 pub(crate) const REWRITE_ORB_SIZE: i32 = 36;
 pub(crate) const REWRITE_ERR_W: i32 = 188;
 pub(crate) const REWRITE_PILL_H: i32 = 36;
-pub(crate) const REWRITE_PILL_SHADOW_INSET: i32 = 12;
+pub(crate) const REWRITE_PILL_SHADOW_INSET: i32 = 28;
 const UI_FONT: &str = "Allo Variable, Allo, Segoe UI Variable Text, Microsoft YaHei UI";
 const MONO_FONT: &str = "Cascadia Mono, Consolas, monospace";
 pub(crate) const ALLO_FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/AlloVariable.ttf");
@@ -64,14 +65,14 @@ fn mk_shadows(specs: &[(f32, f32, f32, u32)]) -> Vec<BoxShadow> {
         .collect()}
 fn card_shadows(dark: bool) -> Vec<BoxShadow> {
     if dark {
-        mk_shadows(&[(1.0, 2.0, 0.0, 0x0000_0042), (6.0, 14.0, -3.0, 0x0000_0048), (18.0, 36.0, -8.0, 0x0000_0052)])
+        mk_shadows(&[(1.0, 2.0, 0.0, 0x0000_0042), (6.0, 14.0, -3.0, 0x0000_0048), (12.0, 24.0, -6.0, 0x0000_004E)])
     } else {
-        mk_shadows(&[(1.0, 2.0, 0.0, 0x1818_1B0D), (6.0, 14.0, -3.0, 0x1818_1B14), (16.0, 32.0, -8.0, 0x1818_1B1A)])}}
+        mk_shadows(&[(1.0, 2.0, 0.0, 0x1818_1B0D), (6.0, 14.0, -3.0, 0x1818_1B14), (10.0, 22.0, -6.0, 0x1818_1B18)])}}
 fn pill_shadows(dark: bool) -> Vec<BoxShadow> {
     if dark {
-        mk_shadows(&[(1.0, 2.0, 0.0, 0x0000_0040), (6.0, 14.0, -2.0, 0x0000_004A)])
+        mk_shadows(&[(1.0, 2.0, 0.0, 0x0000_0040), (5.0, 12.0, -2.0, 0x0000_0046)])
     } else {
-        mk_shadows(&[(1.0, 2.0, 0.0, 0x1818_1B0F), (5.0, 12.0, -2.0, 0x1818_1B18)])}}
+        mk_shadows(&[(1.0, 2.0, 0.0, 0x1818_1B0F), (4.0, 10.0, -2.0, 0x1818_1B16)])}}
 fn bind_window_bounds(win: WindowRef, bsig: Signal<Option<Bounds>>, inset: i32) {
     effect(move || {
         if let Some(b) = bsig.get() {
@@ -79,11 +80,149 @@ fn bind_window_bounds(win: WindowRef, bsig: Signal<Option<Bounds>>, inset: i32) 
             win.set_bounds(WindowFrame {
                 x: Some(px(f.left as f32)), y: Some(px(f.top as f32)), width: Some(px(f.width() as f32)), height: Some(px(f.height() as f32)),
                 animated: Some(false),});}});}
+fn apply_win_bounds(win: &WindowRef, b: Bounds, inset: i32) {
+    let f = b.expand(inset);
+    win.set_bounds(WindowFrame {
+        x: Some(px(f.left as f32)), y: Some(px(f.top as f32)), width: Some(px(f.width() as f32)), height: Some(px(f.height() as f32)),
+        animated: Some(false),});}
+fn bind_window_bounds_smooth(win: WindowRef, bsig: Signal<Option<Bounds>>, open: impl Fn() -> bool + 'static, inset: i32) {
+    let state = Rc::new(RefCell::new((BoundsSpring::new(), false, Option::<Bounds>::None)));
+    effect(move || {
+        let is_open = open();
+        let next = bsig.get();
+        if !is_open {
+            let mut st = state.borrow_mut();
+            st.1 = false;
+            st.0.reset();
+            st.2 = None;
+            return;}
+        let Some(target) = next else { return; };
+        let start_loop = {
+            let mut st = state.borrow_mut();
+            let (cur, should_run) = st.0.set_target(target, !reduce_motion());
+            if !should_run {
+                st.1 = false;
+                if st.2 != Some(cur) {
+                    st.2 = Some(cur);
+                    apply_win_bounds(&win, cur, inset);}
+                false
+            } else if !st.1 {
+                st.1 = true;
+                true
+            } else {
+                false}};
+        if start_loop {
+            let st_loop = state.clone();
+            let win_loop = win.clone();
+            spawn(async move {
+                let mut prev = nsh_core::time::now();
+                loop {
+                    let at = next_frame().await;
+                    let dt = at.saturating_duration_since(prev).as_secs_f64().clamp(1e-4, 0.05);
+                    prev = at;
+                    let (apply, stopped) = {
+                        let mut st = st_loop.borrow_mut();
+                        if !st.1 {
+                            break;}
+                        let (b, stopped) = st.0.advance(dt);
+                        let apply = if st.2 != Some(b) {
+                            st.2 = Some(b);
+                            Some(b)
+                        } else {
+                            None};
+                        if stopped {
+                            st.1 = false;}
+                        (apply, stopped)};
+                    if let Some(b) = apply {
+                        apply_win_bounds(&win_loop, b, inset);}
+                    if stopped {
+                        break;}}});}});}
+fn make_aim_driver(out: Signal<[f32; 4]>, reset_open: Option<Signal<bool>>) -> Rc<dyn Fn([f32; 4])> {
+    let state = Rc::new(RefCell::new((AimSpring::new(RESTING_AIM), false)));
+    if let Some(open_sig) = reset_open {
+        let st_r = state.clone();
+        effect(move || {
+            let _ = open_sig.get();
+            let mut st = st_r.borrow_mut();
+            st.1 = false;
+            let snapped = st.0.snap(RESTING_AIM);
+            drop(st);
+            out.set(snapped);});}
+    Rc::new(move |next_aim: [f32; 4]| {
+        if reduce_motion() {
+            let mut st = state.borrow_mut();
+            st.1 = false;
+            let snapped = st.0.snap(next_aim);
+            drop(st);
+            out.set(snapped);
+            return;}
+        let start_loop = {
+            let mut st = state.borrow_mut();
+            st.0.set_target(next_aim);
+            if !st.1 {
+                st.1 = true;
+                true
+            } else {
+                false}};
+        if start_loop {
+            let st_loop = state.clone();
+            spawn(async move {
+                let mut prev = nsh_core::time::now();
+                loop {
+                    let at = next_frame().await;
+                    let dt = at.saturating_duration_since(prev).as_secs_f64().clamp(1e-4, 0.05);
+                    prev = at;
+                    let (aim, stopped) = {
+                        let mut st = st_loop.borrow_mut();
+                        if !st.1 {
+                            break;}
+                        let res = st.0.advance(dt);
+                        if res.1 {
+                            st.1 = false;}
+                        res};
+                    out.set(aim);
+                    if stopped {
+                        break;}}});}})}
 fn thumb_shadows(dark: bool) -> Vec<BoxShadow> {
     if dark {
         mk_shadows(&[(1.0, 3.0, 0.0, 0x0000_0048)])
     } else {
         mk_shadows(&[(1.0, 2.0, 0.0, 0x1818_1B14), (2.0, 5.0, -1.0, 0x1818_1B12)])}}
+fn spring_pop() -> Spring { Spring::new(280.0).damping_ratio(0.72) }
+fn spring_snappy() -> Spring { Spring::new(190.0).damping_ratio(0.84) }
+fn spring_smooth() -> Spring { Spring::new(340.0).damping_ratio(0.92) }
+fn spring_energy() -> Spring { Spring::new(560.0).damping_ratio(0.92) }
+fn card_enter_spec(from_y: f32, from_scale: f32) -> MotionSpec {
+    MotionSpec::new(KeyframeTiming::new(280.0))
+        .values(MotionChannel::Opacity, [0.32, 1.0])
+        .values(MotionChannel::Scale, [from_scale, 1.0])
+        .values(MotionChannel::TranslateY, [from_y, 0.0])
+        .spring(spring_pop())
+}
+fn play_enter(m: &Motion, from_y: f32, from_scale: f32) {
+    if reduce_motion() {
+        m.reset();
+        return;
+    }
+    m.value(MotionChannel::Opacity).set(0.32);
+    m.value(MotionChannel::Scale).set(from_scale);
+    m.value(MotionChannel::TranslateY).set(from_y);
+    let _ = m.play(card_enter_spec(from_y, from_scale));
+}
+fn tab_enter_spec() -> MotionSpec {
+    MotionSpec::new(KeyframeTiming::new(280.0))
+        .values(MotionChannel::Opacity, [0.35, 1.0])
+        .values(MotionChannel::TranslateY, [6.0, 0.0])
+        .spring(spring_smooth())
+}
+fn trigger_energy(val: &AnimatedValue) {
+    if reduce_motion() {
+        val.set(0.0);
+        return;
+    }
+    val.set(1.0);
+    let _ = val.spring(0.0, spring_energy());
+}
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
 pub(crate) struct Theme {
@@ -198,7 +337,8 @@ pub(crate) struct PopupState {
     pub target_h: Signal<f32>,
     pub backdrop: Signal<Option<CapturedBackdrop>>,
     pub light_aim: Signal<[f32; 4]>,
-    pub skeleton_lines: Signal<u8>,}
+    pub skeleton_lines: Signal<u8>,
+    pub pulse_gen: Signal<u64>,}
 impl PopupState {
     pub fn new() -> Self {
         Self {
@@ -206,7 +346,9 @@ impl PopupState {
             source: signal(String::new()), context: signal(String::new()), result: signal(String::new()),
             dict_entry: signal(None), pinned: signal(false), starred: signal(false), copied: signal(false),
             glass_dark: signal(true), bounds: signal(None), target_h: signal(96.0), backdrop: signal(None),
-            light_aim: signal(RESTING_AIM), skeleton_lines: signal(2),}}
+            light_aim: signal(RESTING_AIM), skeleton_lines: signal(2), pulse_gen: signal(0),}}
+    pub fn bump_pulse(&self) {
+        self.pulse_gen.update(|v| *v = v.wrapping_add(1));}
     pub fn reset_for_query(&self, src: String, ctx: String, mode: TranslateMode, skel: u8, init_h: i32, dict_hit: Option<DictEntry>) {
         self.source.set(src);
         self.context.set(ctx);
@@ -222,7 +364,8 @@ impl PopupState {
         } else {
             self.result.set(String::new());
             self.dict_entry.set(None);
-            self.status.set(PopupStatus::Loading);}}}
+            self.status.set(PopupStatus::Loading);}
+        self.bump_pulse();}}
 #[derive(Clone, Copy)]
 pub(crate) struct BubbleState {
     pub open: Signal<bool>,
@@ -273,12 +416,14 @@ pub(crate) struct DirectInputState {
     pub status: Signal<PopupStatus>,
     pub bounds: Signal<Option<Bounds>>,
     pub glass_dark: Signal<bool>,
-    pub copied: Signal<bool>,}
+    pub copied: Signal<bool>,
+    pub backdrop: Signal<Option<CapturedBackdrop>>,
+    pub light_aim: Signal<[f32; 4]>,}
 impl DirectInputState {
     pub fn new() -> Self {
         Self {
             open: signal(false), query: signal(String::new()), result: signal(String::new()), dict_entry: signal(None), status: signal(PopupStatus::Hidden), bounds: signal(None),
-            glass_dark: signal(true), copied: signal(false),}}}
+            glass_dark: signal(true), copied: signal(false), backdrop: signal(None), light_aim: signal(RESTING_AIM),}}}
 #[derive(Clone, Copy)]
 pub(crate) struct LiveOcrState {
     pub open: Signal<bool>,
@@ -457,7 +602,7 @@ impl AppCtx {
                     self.footer_status.set(single_line(&e));
                     self.footer_is_err.set(true);
                     return;}
-                self.hook_shared.drag_enabled.store(next.drag_select, Ordering::Release);
+                self.hook_shared.drag_enabled.store(next.drag_select || next.drag_bubble, Ordering::Release);
                 self.live_cfg.set(next);
                 let _ = self.tx.send(UiEvent::RegisterHotkeys);
                 self.footer_status.set(String::new());
@@ -589,7 +734,7 @@ pub fn App() -> impl IntoElement {
     let initial_vocab = load_vocab(&vocab_path);
     let (tx, mut rx) = unbounded_channel::<UiEvent>();
     let hook_shared = Arc::new(HookShared::default());
-    hook_shared.drag_enabled.store(initial_cfg.drag_select, Ordering::Release);
+    hook_shared.drag_enabled.store(initial_cfg.drag_select || initial_cfg.drag_bubble, Ordering::Release);
     start_hooks(hook_shared.clone(), {
         let tx_h = tx.clone();
         let (htx, mut hrx) = unbounded_channel::<HookEvent>();
@@ -645,7 +790,7 @@ pub fn App() -> impl IntoElement {
                     MenuItem::new("Auto-translate").checked(drag_on).on_select(move || {
                         let mut next = c7.live_cfg.get_untracked();
                         next.drag_select = !next.drag_select;
-                        c7.hook_shared.drag_enabled.store(next.drag_select, Ordering::Release);
+                        c7.hook_shared.drag_enabled.store(next.drag_select || next.drag_bubble, Ordering::Release);
                         c7.draft.drag_select.set(next.drag_select);
                         let _ = save_config(&c7.cfg_path, &next);
                         c7.live_cfg.set(next);}),
@@ -717,7 +862,8 @@ pub fn App() -> impl IntoElement {
                                 bottom: (r.bottom as f32 / scale).round() as i32,});
                             let cur = ((pt.x as f32 / scale).round() as i32, (pt.y as f32 / scale).round() as i32);
                             let probe = compute_popup_rect(anchor, cur, work, (420, 120));
-                            let backdrop = capture_screen_rect(probe, scale);
+                            let cap_rect = Bounds { left: probe.left, top: probe.top, right: probe.right, bottom: (probe.top + 260).min(work.bottom) };
+                            let backdrop = capture_screen_rect(cap_rect, scale);
                             let _ = tx.send(UiEvent::SelectionReady { gen: g, fact, mode, work, scale, backdrop });});}
                     UiEvent::SelectionReady { gen, fact, mode, work, scale, backdrop } => {
                         if gen != c.extract_gen.load(Ordering::Acquire) { continue; }
@@ -756,7 +902,7 @@ pub fn App() -> impl IntoElement {
                             stream_chars += text.chars().count();
                             stream_nl += text.matches('\n').count();
                             c.popup.result.update(|s| s.push_str(&text));
-                            if stream_chars.saturating_sub(last_resize) >= 24 {
+                            if stream_chars.saturating_sub(last_resize) >= 12 || text.contains('\n') {
                                 last_resize = stream_chars;
                                 let cfg = c.live_cfg.get_untracked();
                                 let est = estimate_stream_height(c.popup.source.get_untracked().chars().count(), stream_chars, stream_nl, cfg.max_width, cfg.max_height);
@@ -769,7 +915,16 @@ pub fn App() -> impl IntoElement {
                                         c.hook_shared.set_popup_rect(next.left, next.top, next.right, next.bottom);}}}}
                         TranslateEvent::Done { gen } => {
                             if gen == c.active_gen.load(Ordering::Acquire) {
-                                c.popup.status.set(PopupStatus::Done);}}
+                                c.popup.status.set(PopupStatus::Done);
+                                let cfg = c.live_cfg.get_untracked();
+                                let est = estimate_stream_height(c.popup.source.get_untracked().chars().count(), stream_chars, stream_nl, cfg.max_width, cfg.max_height);
+                                if let Some(cur) = c.popup.bounds.get_untracked() {
+                                    let work = *c.work_area.lock().unwrap_or_else(|e| e.into_inner());
+                                    let next = grow_height_downward(cur, est, work);
+                                    if next != cur {
+                                        c.popup.bounds.set(Some(next));
+                                        c.popup.target_h.set(next.height() as f32);
+                                        c.hook_shared.set_popup_rect(next.left, next.top, next.right, next.bottom);}}}}
                         TranslateEvent::Error { gen, message } => {
                             if gen == c.active_gen.load(Ordering::Acquire) {
                                 c.popup.result.set(single_line(&message));
@@ -778,12 +933,18 @@ pub fn App() -> impl IntoElement {
                         if c.direct.open.get_untracked() {
                             c.direct.open.set(false);
                         } else {
-                            let (work, _) = monitor_layout_at(current_cursor_pos());
+                            let (work, scale) = monitor_layout_at(current_cursor_pos());
                             let w = 460;
                             let x = work.left + (work.width() - w) / 2;
                             let y = work.top + (work.height() / 5).max(72);
-                            c.direct.bounds.set(Some(Bounds { left: x, top: y, right: x + w, bottom: y + 60 }));
-                            c.direct.glass_dark.set(dark());
+                            let rect = Bounds { left: x, top: y, right: x + w, bottom: y + 60 };
+                            let backdrop = capture_screen_rect(Bounds { left: x, top: y, right: x + w, bottom: y + 220 }, scale);
+                            let sys_dark = dark();
+                            let gd = backdrop.as_ref().map(|b| choose_glass_dark(b.levels, sys_dark)).unwrap_or(sys_dark);
+                            c.direct.bounds.set(Some(rect));
+                            c.direct.backdrop.set(backdrop);
+                            c.direct.light_aim.set(RESTING_AIM);
+                            c.direct.glass_dark.set(gd);
                             c.direct.open.set(true);}}
                     UiEvent::DirectSubmit(raw) => {
                         let q = raw.trim().to_string();
@@ -910,7 +1071,7 @@ pub fn App() -> impl IntoElement {
                                 c.rewrite.bounds.set(Some(Bounds { left: b.left, top: b.top, right: b.left + REWRITE_ERR_W, bottom: b.bottom }));}}
                         let tx = c.tx.clone();
                         thread::spawn(move || {
-                            thread::sleep(Duration::from_millis(if ok { 900 } else { 2200 }));
+                            thread::sleep(Duration::from_millis(if ok { 1100 } else { 2200 }));
                             let _ = tx.send(UiEvent::RewriteHide { gen });});}
                     UiEvent::RewriteHide { gen } => {
                         if gen == c.active_gen.load(Ordering::Acquire) {
@@ -1087,18 +1248,19 @@ fn build_settings_window(ctx: &AppCtx) -> impl IntoElement {
 fn build_popup_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
     desktop::window()
-        .id("popup").kind(WindowKind::Popup)
-        .default_size(size(px(456.0), px(140.0)))
+        .id("popup").title("zvera-popup").kind(WindowKind::Popup)
+        .default_size(size(px(508.0), px(208.0)))
         .attributes(floating_attrs(false, true))
         .open(ctx.popup.open)
         .content(move || {
-            bind_window_bounds(desktop::current_window(), c.popup.bounds, POPUP_SHADOW_INSET);
+            let pop_open = c.popup.open;
+            bind_window_bounds_smooth(desktop::current_window(), c.popup.bounds, move || pop_open.get(), POPUP_SHADOW_INSET);
             let (c1, c2, c3, c4, c5, c6) = (c.clone(), c.clone(), c.clone(), c.clone(), c.clone(), c.clone());
             render_popup_card(
                 c.popup,
                 PopupActions {
                     on_speak: Rc::new(move || speak_text(&c1.popup.source.get_untracked())),
-                    on_deep: Rc::new(move || { let _ = c2.tx.send(UiEvent::DeepFromPopup); }),
+                    on_deep: Rc::new(move || { c2.popup.bump_pulse(); let _ = c2.tx.send(UiEvent::DeepFromPopup); }),
                     on_star: Rc::new(move || {
                         let w = c3.popup.source.get_untracked();
                         let res = c3.popup.result.get_untracked();
@@ -1106,13 +1268,16 @@ fn build_popup_window(ctx: &AppCtx) -> impl IntoElement {
                         if c3.popup.starred.get_untracked() {
                             if let Ok(next) = remove_vocab_entry(&c3.vocab_path, &w) {
                                 c3.vocab_entries.set(next);
-                                c3.popup.starred.set(false);}
+                                c3.popup.starred.set(false);
+                                c3.popup.bump_pulse();}
                         } else if let Ok(next) = save_vocab_entry(&c3.vocab_path, &w, &res, &ctx_s) {
                             c3.vocab_entries.set(next);
-                            c3.popup.starred.set(true);}}),
+                            c3.popup.starred.set(true);
+                            c3.popup.bump_pulse();}}),
                     on_copy: Rc::new(move || {
                         write_clipboard_cmd(&c4.popup.result.get_untracked());
-                        c4.popup.copied.set(true);}),
+                        c4.popup.copied.set(true);
+                        c4.popup.bump_pulse();}),
                     on_pin: Rc::new(move || {
                         let next = !c5.popup.pinned.get_untracked();
                         c5.popup.pinned.set(next);
@@ -1121,8 +1286,8 @@ fn build_popup_window(ctx: &AppCtx) -> impl IntoElement {
 fn build_direct_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
     desktop::window()
-        .id("direct-input").kind(WindowKind::Popup)
-        .default_size(size(px(496.0), px(240.0)))
+        .id("direct-input").title("zvera-direct-input").kind(WindowKind::Popup)
+        .default_size(size(px(548.0), px(328.0)))
         .attributes(floating_attrs(true, true))
         .open(ctx.direct.open)
         .on_open_change(move |ev| {
@@ -1136,7 +1301,7 @@ fn build_direct_window(ctx: &AppCtx) -> impl IntoElement {
                     if let Some(b) = bsig.get() {
                         let f = b.expand(POPUP_SHADOW_INSET);
                         win.set_bounds(WindowFrame {
-                            x: Some(px(f.left as f32)), y: Some(px(f.top as f32)), width: Some(px(f.width() as f32)), height: Some(px(400.0)),
+                            x: Some(px(f.left as f32)), y: Some(px(f.top as f32)), width: Some(px(f.width() as f32)), height: Some(px(452.0)),
                             animated: Some(false),});}});
                 let c_sub = c.clone();
                 let c_spk = c.clone();
@@ -1144,10 +1309,16 @@ fn build_direct_window(ctx: &AppCtx) -> impl IntoElement {
                 let c_cls = c.clone();
                 render_direct_input_card(c.direct, move |s| {
                     c_sub.direct.query.set(s.to_string());
+                    c_sub.direct.copied.set(false);
                     if let Some(d) = dict::lookup(s) {
                         c_sub.direct.result.set(d.summary());
                         c_sub.direct.dict_entry.set(Some(d));
-                        c_sub.direct.status.set(PopupStatus::Done);}
+                        c_sub.direct.status.set(PopupStatus::Done);
+                    } else {
+                        c_sub.direct.dict_entry.set(None);
+                        c_sub.direct.result.set(String::new());
+                        c_sub.direct.status.set(PopupStatus::Hidden);
+                    }
                 }, move |s| {
                     let _ = c_cls.tx.send(UiEvent::DirectSubmit(s.to_string()));
                 }, move || speak_text(&c_spk.direct.query.get_untracked()), move || {
@@ -1157,15 +1328,16 @@ fn build_direct_window(ctx: &AppCtx) -> impl IntoElement {
 fn build_live_ocr_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
     desktop::window()
-        .id("live-ocr").kind(WindowKind::Popup)
-        .default_size(size(px(456.0), px(120.0)))
+        .id("live-ocr").title("zvera-live-ocr").kind(WindowKind::Popup)
+        .default_size(size(px(508.0), px(172.0)))
         .attributes(floating_attrs(false, true))
         .open(ctx.live_ocr.open)
         .content(move || {
             bind_window_bounds(desktop::current_window(), c.live_ocr.bounds, POPUP_SHADOW_INSET);
             let c_close = c.clone();
             let dark = move || c.live_ocr.glass_dark.get();
-            view().flex_1().p(px(POPUP_SHADOW_INSET as f32))
+            let m = motion().entering(card_enter_spec(6.0, 0.94));
+            view().flex_1().p(px(POPUP_SHADOW_INSET as f32)).bind_motion(&m)
                 .child(
                     view().w_full()
                         .min_h(px(64.0))
@@ -1183,7 +1355,7 @@ fn build_live_ocr_window(ctx: &AppCtx) -> impl IntoElement {
                                 .child(
                                     view().flex_row().items_center()
                                         .gap(px(6.0))
-                                        .child(view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(move || current_theme().ok))
+                                        .child(view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(move || current_theme().ok).animate_pulse())
                                         .child(ui_t("Live", 11.0, 580, move || if dark() { Color(0xEFEF_F1AA) } else { Color(0x1818_1B99) })),)
                                 .child(popup_icon_btn("Close", move || icon_close(if dark() { "#A1A1AA" } else { "#71717A" }), move || {
                                     let _ = c_close.tx.send(UiEvent::LiveOcrStop);})),)
@@ -1192,7 +1364,7 @@ fn build_bubble_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
     let outer = (BUBBLE_SIZE + BUBBLE_SHADOW_INSET * 2) as f32;
     desktop::window()
-        .id("bubble").kind(WindowKind::Popup)
+        .id("bubble").title("zvera-bubble").kind(WindowKind::Popup)
         .default_size(size(px(outer), px(outer)))
         .attributes(floating_attrs(false, true))
         .open(ctx.bubble.open)
@@ -1205,7 +1377,7 @@ fn build_ocr_overlay_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
     let c_close = ctx.clone();
     desktop::window()
-        .id("ocr-overlay").kind(WindowKind::Popup)
+        .id("ocr-overlay").title("zvera-ocr-overlay").kind(WindowKind::Popup)
         .default_size(size(px(1920.0), px(1080.0)))
         .attributes(floating_attrs(true, true))
         .open(ctx.ocr.open)
@@ -1267,38 +1439,59 @@ fn build_rewrite_window(ctx: &AppCtx) -> impl IntoElement {
     let ow = (REWRITE_ORB_SIZE + REWRITE_PILL_SHADOW_INSET * 2) as f32;
     let oh = (REWRITE_PILL_H + REWRITE_PILL_SHADOW_INSET * 2) as f32;
     desktop::window()
-        .id("rewrite-pill").kind(WindowKind::Popup)
+        .id("rewrite-pill").title("zvera-rewrite-pill").kind(WindowKind::Popup)
         .default_size(size(px(ow), px(oh)))
-        .attributes(floating_attrs(false, false))
+        .attributes(floating_attrs(false, true))
         .open(move || c.rewrite.fsm.get() != RewritePillFsm::Hidden)
         .content({
             let c = ctx.clone();
             move || {
-                bind_window_bounds(desktop::current_window(), c.rewrite.bounds, REWRITE_PILL_SHADOW_INSET);
+                let rw_fsm = c.rewrite.fsm;
+                bind_window_bounds_smooth(desktop::current_window(), c.rewrite.bounds, move || rw_fsm.get() != RewritePillFsm::Hidden, REWRITE_PILL_SHADOW_INSET);
                 view().flex_1().p(px(REWRITE_PILL_SHADOW_INSET as f32))
                     .items_center().justify_center()
                     .child(render_rewrite_pill(c.rewrite.fsm, c.rewrite.message, c.rewrite.glass_dark))}})}
 pub(crate) fn render_rewrite_pill(fsm: Signal<RewritePillFsm>, message: Signal<String>, glass_dark: Signal<bool>) -> impl IntoElement {
     let dark = move || glass_dark.get();
     let is_err = move || fsm.get() == RewritePillFsm::Err;
+    let m = motion();
+    let energy = animated_value(0.0);
+    effect(move || {
+        match fsm.get() {
+            RewritePillFsm::Working => {
+                play_enter(&m, 5.0, 0.72);
+                trigger_energy(&energy);
+            }
+            RewritePillFsm::Done => {
+                m.value(MotionChannel::Opacity).set(1.0);
+                m.value(MotionChannel::Scale).set(0.72);
+                let _ = m.play(MotionSpec::new(KeyframeTiming::new(260.0)).values(MotionChannel::Opacity, [1.0, 1.0]).values(MotionChannel::Scale, [0.72, 1.0]).spring(spring_pop()));
+                trigger_energy(&energy);
+            }
+            RewritePillFsm::Err => {
+                m.value(MotionChannel::Opacity).set(1.0);
+                m.value(MotionChannel::TranslateX).set(-4.0);
+                let _ = m.play(MotionSpec::new(KeyframeTiming::new(260.0)).values(MotionChannel::TranslateX, [-4.0, 4.0, -2.0, 0.0]));
+            }
+            RewritePillFsm::Hidden => {}
+        }
+    });
     let core = view()
         .h(px(REWRITE_PILL_H as f32))
-        .min_w(px(REWRITE_ORB_SIZE as f32))
+        .w(move || if is_err() { px(REWRITE_ERR_W as f32) } else { px(REWRITE_ORB_SIZE as f32) })
         .px(move || if is_err() { px(12.0) } else { px(0.0) })
         .rounded(px(REWRITE_PILL_H as f32 * 0.5))
         .border_curve(BorderCurve::Continuous).items_center().justify_center().flex_row()
         .gap(px(6.0))
-        .shadow(pill_shadows(false)).dark(|s| s.shadow(pill_shadows(true)))
-        .bg(move || if dark() { Color(0x2020_24E8) } else { Color(0xFAFA_FBE8) })
         .border_1()
-        .border_color(move || if dark() { Color(0xFFFF_FF1A) } else { Color(0x1818_1B14) })
+        .border_color(move || if dark() { Color(0xFFFF_FF20) } else { Color(0x1818_1B18) })
         .accessibility_live_region(|| LiveRegion::Polite)
         .child(when(
             move || fsm.get() == RewritePillFsm::Done,
             move || svg(icon_check(if dark() { "#EFEFF1" } else { "#18181B" })).size(px(16.0)),))
         .child(when(
             move || fsm.get() == RewritePillFsm::Working,
-            move || svg(icon_sparkles(if dark() { "#64B5FF" } else { "#007AFF" })).size(px(15.0)),))
+            move || svg(icon_sparkles(if dark() { "#64B5FF" } else { "#007AFF" })).size(px(15.0)).animate_spin(),))
         .child(when(
             is_err,
             move || ui_t(move || message.get(), 11.5, 500, move || current_theme().err),));
@@ -1306,34 +1499,68 @@ pub(crate) fn render_rewrite_pill(fsm: Signal<RewritePillFsm>, message: Signal<S
         let fg = core;
         view().relative()
             .h(px(REWRITE_PILL_H as f32))
-            .min_w(px(REWRITE_ORB_SIZE as f32))
+            .w(move || if is_err() { px(REWRITE_ERR_W as f32) } else { px(REWRITE_ORB_SIZE as f32) })
             .rounded(px(REWRITE_PILL_H as f32 * 0.5))
             .overflow_hidden()
+            .bg(move || if dark() { Color(0x1818_1CE8) } else { Color(0xF8F8_FAE8) })
+            .shadow(pill_shadows(false)).dark(|s| s.shadow(pill_shadows(true)))
+            .bind_motion(&m)
             .child(
                 shader().source(s)
-                    .uniform("style", move || [REWRITE_PILL_H as f32 * 0.5, if dark() { 1.0 } else { 0.0 }, 0.42, 0.92])
+                    .uniform("style", move || [REWRITE_PILL_H as f32 * 0.5, if dark() { 1.0 } else { 0.0 }, 0.46, 0.94])
                     .uniform("tint", move || if dark() { [0.125, 0.125, 0.138, 1.0] } else { [0.985, 0.988, 0.996, 1.0] })
+                    .uniform("energy", &energy)
                     .on_error(|e: &ShaderErrorEvent| eprintln!("SHADER_ERR(pill): {}", e.message))
                     .absolute()
                     .inset(px(0.0)),)
             .child(fg).into_element()
     } else {
-        core.into_element()}}
+        core.bg(move || if dark() { Color(0x1A1A_1EE8) } else { Color(0xF8F8_FAE8) })
+            .shadow(pill_shadows(false)).dark(|s| s.shadow(pill_shadows(true)))
+            .bind_motion(&m).into_element()}}
 pub(crate) fn render_bubble_pill(glass_dark: Signal<bool>, on_click: impl Fn() + 'static) -> impl IntoElement {
     let dark = move || glass_dark.get();
-    let btn = button()
+    let m = motion();
+    let energy = animated_value(0.0);
+    play_enter(&m, 8.0, 0.45);
+    trigger_energy(&energy);
+    let inner = button()
         .accessibility_label("Translate")
         .w(px(BUBBLE_SIZE as f32))
         .h(px(BUBBLE_SIZE as f32))
         .rounded(px(BUBBLE_SIZE as f32 * 0.5))
         .items_center().justify_center()
-        .bg(move || if dark() { Color(0x1E1E_22EC) } else { Color(0xFAFA_FBEC) })
+        .bg(Color(0x0000_0000))
         .border_1()
-        .border_color(move || if dark() { Color(0xFFFF_FF1E) } else { Color(0x1818_1B18) })
-        .shadow(pill_shadows(false)).dark(|s| s.shadow(pill_shadows(true)))
+        .border_color(move || if dark() { Color(0xFFFF_FF22) } else { Color(0x1818_1B1A) })
+        .transition().ease_spring(spring_snappy())
+        .hover(|s| s.scale(1.12))
+        .active(|s| s.scale(0.90))
         .on_press(move || on_click())
         .child(svg(icon_mark_themed(true)).size(px(18.0)));
-    btn}
+    if let Some(s) = pill_shader() {
+        view().relative()
+            .w(px(BUBBLE_SIZE as f32))
+            .h(px(BUBBLE_SIZE as f32))
+            .rounded(px(BUBBLE_SIZE as f32 * 0.5))
+            .overflow_hidden()
+            .bg(move || if dark() { Color(0x1A1A_1EE8) } else { Color(0xF8F8_FAE8) })
+            .shadow(pill_shadows(false)).dark(|s| s.shadow(pill_shadows(true)))
+            .bind_motion(&m)
+            .child(
+                shader().source(s)
+                    .uniform("style", move || [BUBBLE_SIZE as f32 * 0.5, if dark() { 1.0 } else { 0.0 }, 0.48, 0.94])
+                    .uniform("tint", move || if dark() { [0.125, 0.125, 0.138, 1.0] } else { [0.985, 0.988, 0.996, 1.0] })
+                    .uniform("energy", &energy)
+                    .on_error(|e: &ShaderErrorEvent| eprintln!("SHADER_ERR(bubble): {}", e.message))
+                    .absolute()
+                    .inset(px(0.0))
+                    .pointer_events(PointerEvents::None))
+            .child(inner).into_element()
+    } else {
+        inner.bg(move || if dark() { Color(0x1A1A_1EE8) } else { Color(0xF8F8_FAE8) })
+            .shadow(pill_shadows(false)).dark(|s| s.shadow(pill_shadows(true)))
+            .bind_motion(&m).into_element()}}
 pub(crate) struct SettingsViewBindings {
     pub draft: DraftState,
     pub tab: Signal<SettingsTab>,
@@ -1430,6 +1657,13 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
         SettingsTab::Engine => "Engine",
         SettingsTab::Vocab => "Words",
         SettingsTab::Advanced => "Advanced",};
+    let tab_m = motion();
+    effect(move || {
+        let _ = tab.get();
+        tab_m.value(MotionChannel::Opacity).set(0.35);
+        tab_m.value(MotionChannel::TranslateY).set(6.0);
+        let _ = tab_m.play(tab_enter_spec());
+    });
     let content = {
         let d_gen = draft.clone();
         let d_eng = draft.clone();
@@ -1447,6 +1681,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                 scroll().flex_1()
                     .px(px(24.0))
                     .pb(px(14.0))
+                    .bind_motion(&tab_m)
                     .child(when(move || tab.get() == SettingsTab::General, move || {
                         let d = d_gen.clone();
                         let ol = on_login.clone();
@@ -1774,6 +2009,9 @@ fn vocab_pane(
                             .child(popup_icon_btn("Speak", move || icon_volume(current_theme().ink_muted_hex), move || os(w2.clone())))
                             .child(popup_icon_btn("Delete", move || icon_close(current_theme().ink_muted_hex), move || od(id2.clone()))),)})),)}
 fn live_glass_preview() -> impl IntoElement {
+    let aim = signal(RESTING_AIM);
+    let drive_aim = make_aim_driver(aim, None);
+    let energy = animated_value(0.0);
     let card_fg = view()
         .w(px(336.0))
         .px(px(16.0))
@@ -1796,9 +2034,17 @@ fn live_glass_preview() -> impl IntoElement {
                 .child(view().h(px(18.0)).px(px(6.0)).rounded(px(5.0)).bg(move || if dark() { Color(0xFFFF_FF14) } else { Color(0x1818_1B12) }).items_center().justify_center().flex_shrink(0.0).child(ui_t("n.", 10.5, 580, move || if dark() { Color(0xEFEF_F1CC) } else { Color(0x1818_1BCC) })))
                 .child(ui_t("Happy accident; fortunate find", 12.5, 450, move || current_theme().ink_secondary)),);
     let card = if let Some(s) = card_shader() {
-        let u = move || card_uniforms(dark(), Some(preview_levels(dark())), 14.0, false);
+        let u = move || card_uniforms_with_aim(dark(), Some(preview_levels(dark())), 14.0, false, aim.get());
+        let e_click = energy;
         view().relative().w(px(336.0)).rounded(px(14.0)).overflow_hidden().shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true)))
-            .child(shader().source(s).uniform("params", move || u().params).uniform("tone", move || u().tone).uniform("light", move || u().light).uniform("tint", move || u().tint).uniform("aim", move || u().aim).absolute().inset(px(0.0)).pointer_events(PointerEvents::None))
+            .transition().ease_spring(spring_snappy())
+            .hover(|s| s.scale(1.015))
+            .active(|s| s.scale(0.985))
+            .on_mouse_move(move |ev: &MouseEvent| {
+                drive_aim(aim_from_cursor(ev.position.x.0, ev.position.y.0, 336.0, 74.0));
+            })
+            .on_press_down(move |_: &PressEvent| trigger_energy(&e_click))
+            .child(shader().source(s).uniform("params", move || u().params).uniform("tone", move || u().tone).uniform("light", move || u().light).uniform("tint", move || u().tint).uniform("aim", move || aim.get()).uniform("energy", &energy).absolute().inset(px(0.0)).pointer_events(PointerEvents::None))
             .child(card_fg).into_element()
     } else {
         card_fg.bg(move || current_theme().card).shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true))).into_element()};
@@ -1813,6 +2059,24 @@ pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> imp
     let sec_col = move || if dark() { Color(0xEFEF_F1A8) } else { Color(0x1818_1BA6) };
     let mut_col = move || if dark() { Color(0xEFEF_F16E) } else { Color(0x1818_1B6E) };
     let icon_hex = move || if dark() { "#96969C" } else { "#71717A" };
+    let m = motion();
+    let energy = animated_value(0.0);
+    let last_open = Rc::new(std::cell::Cell::new(false));
+    let last_pulse = Rc::new(std::cell::Cell::new(0u64));
+    effect(move || {
+        let is_open = state.open.get();
+        let pg = state.pulse_gen.get();
+        let was_open = last_open.replace(is_open);
+        let prev_pg = last_pulse.replace(pg);
+        if is_open && !was_open {
+            play_enter(&m, 14.0, 0.86);
+            trigger_energy(&energy);
+        } else if pg != prev_pg {
+            m.value(MotionChannel::Scale).set(0.96);
+            let _ = m.play(MotionSpec::new(KeyframeTiming::new(220.0)).values(MotionChannel::Opacity, [1.0, 1.0]).values(MotionChannel::Scale, [0.96, 1.0]).spring(spring_snappy()));
+            trigger_energy(&energy);
+        }
+    });
     let header = view().flex_row().items_center().justify_between().gap(px(8.0))
         .child(view().flex_1().min_w(px(0.0)).flex_row().items_center().gap(px(8.0))
             .child(ui_t(move || state.source.get(), 14.5, 600, ink_col))
@@ -1837,7 +2101,7 @@ pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> imp
                 .child(when(move || has_forms, move || ui_t(forms.clone(), 11.0, 400, mut_col).pt(px(2.0))))}))
         .child(when(move || state.dict_entry.get().is_none() && state.status.get() == PopupStatus::Loading, move || {
             view().gap(px(6.0)).children((0..state.skeleton_lines.get().clamp(1, 3)).map(move |i| {
-                view().h(px(12.0)).w(relative(if i == 0 { 0.88 } else { 0.62 })).rounded(px(6.0)).bg(move || if dark() { Color(0xFFFF_FF14) } else { Color(0x1818_1B10) })}))}))
+                view().h(px(12.0)).w(relative(if i == 0 { 0.88 } else { 0.62 })).rounded(px(6.0)).bg(move || if dark() { Color(0xFFFF_FF14) } else { Color(0x1818_1B10) }).animate_pulse()}))}))
         .child(when(move || state.dict_entry.get().is_none() && state.status.get() != PopupStatus::Loading, move || {
             let parsed = move || parse_dict_result(&state.result.get());
             view().flex_row().items_start().gap(px(8.0))
@@ -1845,20 +2109,27 @@ pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> imp
                 .child(view().flex_1().child(ui_t(move || if state.status.get() == PopupStatus::Error { state.result.get() } else if state.mode.get() == TranslateMode::Dictionary { parsed().meaning } else { state.result.get() }, 13.5, 450, move || if state.status.get() == PopupStatus::Error { current_theme().err } else { ink_col() })))
         }));
     let content = view().relative().w_full().px(px(16.0)).py(px(13.0)).gap(px(9.0)).child(header).child(body);
+    let drive_aim = make_aim_driver(state.light_aim, Some(state.open));
     let on_move = move |ev: &MouseEvent| {
         let (w, h) = state.bounds.get_untracked().map(|r| (r.width() as f32, r.height() as f32)).unwrap_or((420.0, 120.0));
-        state.light_aim.set(aim_from_cursor(ev.position.x.0, ev.position.y.0, w, h));};
+        drive_aim(aim_from_cursor(ev.position.x.0, ev.position.y.0, w, h));};
     let card = if let Some(s) = card_shader() {
         let u = move || {
             let bd = state.backdrop.get();
             card_uniforms_with_aim(dark(), bd.as_ref().map(|b| b.levels), 16.0, bd.is_some(), state.light_aim.get())};
         view().relative().w_full().rounded(px(16.0)).border_curve(BorderCurve::Continuous).overflow_hidden()
+            .bg(move || if dark() { Color(0x1818_1CE8) } else { Color(0xF8F8_FAE8) })
+            .border_1().border_color(move || if dark() { Color(0xFFFF_FF18) } else { Color(0x1818_1B14) })
             .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true)))
             .on_mouse_move(on_move)
-            .child(image(move || state.backdrop.get().map(|c| c.image).unwrap_or_else(|| ImageSrc::rgba(1, 1, vec![0, 0, 0, 0]))).object_fit(ResizeMode::Stretch).absolute().inset(px(0.0)).pointer_events(PointerEvents::None))
+            .child(image(move || state.backdrop.get().map(|c| c.image).unwrap_or_else(|| ImageSrc::rgba(1, 1, vec![0, 0, 0, 0])))
+                .w(move || px(state.backdrop.get().map(|c| c.logical_width).unwrap_or(420.0)))
+                .h(move || px(state.backdrop.get().map(|c| c.logical_height).unwrap_or(260.0)))
+                .absolute().top(px(0.0)).left(px(0.0)).pointer_events(PointerEvents::None))
             .child(shader().source(s)
                 .uniform("params", move || u().params).uniform("tone", move || u().tone)
-                .uniform("light", move || u().light).uniform("tint", move || u().tint).uniform("aim", move || state.light_aim.get())
+                .uniform("light", move || u().light).uniform("tint", move || u().tint)
+                .uniform("aim", move || state.light_aim.get()).uniform("energy", &energy)
                 .on_error(|e: &ShaderErrorEvent| eprintln!("SHADER_ERR(card): {}", e.message))
                 .absolute().inset(px(0.0)).pointer_events(PointerEvents::None))
             .child(content).into_element()
@@ -1867,7 +2138,7 @@ pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> imp
             .bg(move || if dark() { Color(0x1E1E_22EE) } else { Color(0xFAFA_FBEE) })
             .border_1().border_color(move || if dark() { Color(0xFFFF_FF18) } else { Color(0x1818_1B14) })
             .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true))).into_element()};
-    view().flex_1().p(px(POPUP_SHADOW_INSET as f32)).child(card)}
+    view().flex_1().p(px(POPUP_SHADOW_INSET as f32)).bind_motion(&m).child(card)}
 pub(crate) fn render_direct_input_card(
     state: DirectInputState, on_change: impl Fn(&str) + 'static, on_submit: impl Fn(&str) + 'static, on_speak: impl Fn() + 'static, on_copy: impl Fn() + 'static, on_close: impl Fn() + 'static,
 ) -> impl IntoElement {
@@ -1879,17 +2150,38 @@ pub(crate) fn render_direct_input_card(
     let q_sig = state.query;
     let on_speak_rc = Rc::new(on_speak);
     let on_copy_rc = Rc::new(on_copy);
-    let card = view()
+    let m = motion();
+    let res_m = motion();
+    let energy = animated_value(0.0);
+    let last_open = Rc::new(std::cell::Cell::new(false));
+    effect(move || {
+        let is_open = state.open.get();
+        let was_open = last_open.replace(is_open);
+        if is_open && !was_open {
+            play_enter(&m, -18.0, 0.88);
+            trigger_energy(&energy);
+        }
+    });
+    effect(move || {
+        if state.dict_entry.get().is_some() {
+            play_enter(&res_m, -6.0, 0.96);
+        }
+    });
+    let on_copy_wrap = {
+        let oc = on_copy_rc.clone();
+        let e = energy;
+        move || {
+            trigger_energy(&e);
+            oc();
+        }
+    };
+    let on_copy_btn = Rc::new(on_copy_wrap);
+    let content = view()
+        .relative()
         .w_full()
         .px(px(14.0))
         .py(px(12.0))
         .gap(px(10.0))
-        .rounded(px(16.0))
-        .border_curve(BorderCurve::Continuous)
-        .bg(move || if dark() { Color(0x1E1E_22F2) } else { Color(0xFAFA_FBF4) })
-        .border_1()
-        .border_color(move || if dark() { Color(0xFFFF_FF1A) } else { Color(0x1818_1B14) })
-        .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true)))
         .child(
             view().flex_row().items_center()
                 .gap(px(10.0))
@@ -1906,29 +2198,33 @@ pub(crate) fn render_direct_input_card(
             move || state.dict_entry.get().is_some(),
             {
                 let os = on_speak_rc.clone();
-                let oc = on_copy_rc.clone();
+                let oc = on_copy_btn.clone();
                 move || {
-                    let d = state.dict_entry.get().unwrap();
                     let os = os.clone();
                     let oc = oc.clone();
-                    let phon = d.phonetic.clone();
-                    let has_phon = !phon.is_empty();
-                    let forms = d.forms.clone();
-                    let has_forms = !forms.is_empty();
-                    view().pt(px(6.0)).border_t_1().border_color(move || if dark() { Color(0xFFFF_FF12) } else { Color(0x1818_1B0E) }).gap(px(5.0))
+                    view().pt(px(6.0)).border_t_1().border_color(move || if dark() { Color(0xFFFF_FF12) } else { Color(0x1818_1B0E) }).gap(px(5.0)).bind_motion(&res_m)
                         .child(view().flex_row().items_center().justify_between()
                             .child(view().flex_row().items_center().gap(px(8.0))
-                                .child(ui_t(d.word.clone(), 14.0, 600, ink_col))
-                                .child(when(move || has_phon, move || ui_t(format!("/{phon}/"), 12.0, 400, mut_col))))
+                                .child(ui_t(move || state.dict_entry.get().map(|d| d.word).unwrap_or_default(), 14.0, 600, ink_col))
+                                .child(when(
+                                    move || state.dict_entry.get().map(|d| !d.phonetic.is_empty()).unwrap_or(false),
+                                    move || ui_t(move || state.dict_entry.get().map(|d| format!("/{}/", d.phonetic)).unwrap_or_default(), 12.0, 400, mut_col))))
                             .child(view().flex_row().gap(px(2.0))
                                 .child(popup_icon_btn("Speak", move || icon_volume(icon_hex()), move || os()))
                                 .child(popup_icon_btn("Copy", move || if state.copied.get() { icon_check(if dark() { "#EFEFF1" } else { "#18181B" }) } else { icon_copy(icon_hex()) }, move || oc()))))
-                        .children(d.senses.into_iter().take(4).map(move |(pos, m)| {
-                            let has_p = pos.is_some();
-                            view().flex_row().items_start().gap(px(8.0))
-                                .child(when(move || has_p, move || pos_pill(pos.as_deref().unwrap_or_default(), state.glass_dark)))
-                                .child(view().flex_1().child(ui_t(m, 13.0, 450, sec_col)))}))
-                        .child(when(move || has_forms, move || ui_t(forms.clone(), 11.0, 400, mut_col)))}},))
+                        .child(dynamic(move || {
+                            let senses = state.dict_entry.get().map(|d| d.senses).unwrap_or_default();
+                            view().gap(px(4.0)).children(senses.into_iter().take(4).map(move |(pos, m)| {
+                                let has_p = pos.is_some();
+                                view().flex_row().items_start().gap(px(8.0))
+                                    .child(when(move || has_p, move || pos_pill(pos.as_deref().unwrap_or_default(), state.glass_dark)))
+                                    .child(view().flex_1().child(ui_t(m, 13.0, 450, sec_col)))}))
+                        }))
+                        .child(when(
+                            move || state.dict_entry.get().map(|d| !d.forms.is_empty()).unwrap_or(false),
+                            move || ui_t(move || state.dict_entry.get().map(|d| d.forms).unwrap_or_default(), 11.0, 400, mut_col)))
+                }
+            },))
         .child(when(
             move || state.dict_entry.get().is_none() && !state.result.get().is_empty(),
             move || {
@@ -1936,7 +2232,36 @@ pub(crate) fn render_direct_input_card(
                     .border_t_1()
                     .border_color(move || if dark() { Color(0xFFFF_FF12) } else { Color(0x1818_1B0E) })
                     .child(ui_t(move || state.result.get(), 13.5, 450, ink_col))},));
-    view().flex_1().p(px(POPUP_SHADOW_INSET as f32)).child(card)}
+    let drive_aim = make_aim_driver(state.light_aim, Some(state.open));
+    let on_move = move |ev: &MouseEvent| {
+        let (w, h) = state.bounds.get_untracked().map(|r| (r.width() as f32, r.height().max(120) as f32)).unwrap_or((460.0, 120.0));
+        drive_aim(aim_from_cursor(ev.position.x.0, ev.position.y.0, w, h));};
+    let card = if let Some(s) = card_shader() {
+        let u = move || {
+            let bd = state.backdrop.get();
+            card_uniforms_with_aim(dark(), bd.as_ref().map(|b| b.levels), 16.0, bd.is_some(), state.light_aim.get())};
+        view().relative().w_full().rounded(px(16.0)).border_curve(BorderCurve::Continuous).overflow_hidden()
+            .bg(move || if dark() { Color(0x1818_1CE8) } else { Color(0xF8F8_FAE8) })
+            .border_1().border_color(move || if dark() { Color(0xFFFF_FF18) } else { Color(0x1818_1B14) })
+            .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true)))
+            .on_mouse_move(on_move)
+            .child(image(move || state.backdrop.get().map(|c| c.image).unwrap_or_else(|| ImageSrc::rgba(1, 1, vec![0, 0, 0, 0])))
+                .w(move || px(state.backdrop.get().map(|c| c.logical_width).unwrap_or(460.0)))
+                .h(move || px(state.backdrop.get().map(|c| c.logical_height).unwrap_or(220.0)))
+                .absolute().top(px(0.0)).left(px(0.0)).pointer_events(PointerEvents::None))
+            .child(shader().source(s)
+                .uniform("params", move || u().params).uniform("tone", move || u().tone)
+                .uniform("light", move || u().light).uniform("tint", move || u().tint)
+                .uniform("aim", move || state.light_aim.get()).uniform("energy", &energy)
+                .on_error(|e: &ShaderErrorEvent| eprintln!("SHADER_ERR(direct): {}", e.message))
+                .absolute().inset(px(0.0)).pointer_events(PointerEvents::None))
+            .child(content).into_element()
+    } else {
+        content.rounded(px(16.0)).border_curve(BorderCurve::Continuous)
+            .bg(move || if dark() { Color(0x1E1E_22F2) } else { Color(0xFAFA_FBF4) })
+            .border_1().border_color(move || if dark() { Color(0xFFFF_FF1A) } else { Color(0x1818_1B14) })
+            .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true))).into_element()};
+    view().flex_1().p(px(POPUP_SHADOW_INSET as f32)).bind_motion(&m).child(card)}
 fn hotkey_row(label: &'static str, d: DraftState, field: HotkeyField) -> impl IntoElement {
     let val = d.field_sig(field);
     let rec = d.recording_hotkey;
@@ -1999,7 +2324,9 @@ fn popup_icon_btn(label: &'static str, icon_src: impl Fn() -> ImageSrc + 'static
         .h(px(24.0))
         .rounded(px(6.0))
         .items_center().justify_center()
-        .hover(|s| s.bg(move || current_theme().btn_hover))
+        .transition().ease_spring(spring_snappy())
+        .hover(|s| s.bg(move || current_theme().btn_hover).scale(1.08))
+        .active(|s| s.scale(0.86))
         .on_press(move || on_click())
         .child(svg(icon_src).size(px(13.5)))}
 fn pill_btn(label: impl IntoReactive<SharedString> + 'static, primary: bool, on_click: impl Fn() + 'static) -> impl IntoElement {
@@ -2009,7 +2336,9 @@ fn pill_btn(label: impl IntoReactive<SharedString> + 'static, primary: bool, on_
         .rounded(px(15.0))
         .items_center().justify_center()
         .bg(move || if primary { current_theme().cta_bg } else { current_theme().btn })
+        .transition().ease_spring(spring_snappy())
         .hover(|s| s.bg(move || if primary { current_theme().cta_hover } else { current_theme().btn_hover }))
+        .active(|s| s.scale(0.95))
         .on_press(move || on_click())
         .child(ui_t(label, 12.5, 580, move || if primary { current_theme().cta_ink } else { current_theme().ink }))}
 fn tonal_btn(label: &'static str, icon_src: impl Fn() -> ImageSrc + 'static, on_click: impl Fn() + 'static) -> impl IntoElement {
@@ -2020,7 +2349,9 @@ fn tonal_btn(label: &'static str, icon_src: impl Fn() -> ImageSrc + 'static, on_
         .flex_row().items_center()
         .gap(px(6.0))
         .bg(move || current_theme().btn)
+        .transition().ease_spring(spring_snappy())
         .hover(|s| s.bg(move || current_theme().btn_hover))
+        .active(|s| s.scale(0.95))
         .on_press(move || on_click())
         .child(svg(icon_src).size(px(13.0)))
         .child(ui_t(label, 12.5, 500, move || current_theme().ink))}
@@ -2034,7 +2365,9 @@ fn nav_item(
         .rounded(px(8.0))
         .flex_row().items_center().justify_between()
         .bg(move || if active() { current_theme().surface_selected } else { Color(0x0000_0000) })
-        .hover(|s| s.bg(move || if active() { current_theme().surface_selected } else { current_theme().btn }))
+        .transition().ease_spring(spring_snappy())
+        .hover(|s| s.bg(move || if active() { current_theme().surface_selected } else { current_theme().btn }).translate_x(px(2.0)))
+        .active(|s| s.scale(0.98))
         .on_press(move || tab.set(target))
         .child(
             view().flex_row().items_center()
@@ -2063,6 +2396,8 @@ fn seg_btn(mode: Signal<OnboardingMode>, target: OnboardingMode, label: &'static
         .bg(move || if active() { current_theme().surface_selected } else { Color(0x0000_0000) })
         .border_1()
         .border_color(move || if active() { current_theme().surface_selected_border } else { Color(0x0000_0000) })
+        .transition().ease_spring(spring_snappy())
+        .active(|s| s.scale(0.96))
         .on_press(move || { mode.set(target); on_pick(); })
         .child(when(move || dot && active(), move || view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(move || current_theme().ok)))
         .child(ui_t(label, 12.5, 580, move || if active() { current_theme().ink } else { current_theme().ink_muted }))}
@@ -2078,6 +2413,7 @@ fn switch_row(label: &'static str, sig: Signal<bool>, on_toggle: impl Fn(bool) +
                 .p(px(2.0))
                 .rounded(px(11.0))
                 .bg(move || if on() { current_theme().ok } else { current_theme().btn_hover })
+                .transition_colors().duration(180.0)
                 .items_center().justify_start()
                 .on_press(move || { let next = !sig.get_untracked(); sig.set(next); on_toggle(next); })
                 .child(
@@ -2087,7 +2423,7 @@ fn switch_row(label: &'static str, sig: Signal<bool>, on_toggle: impl Fn(bool) +
                         .bg(move || if on() { current_theme().cta_ink } else { current_theme().white })
                         .shadow(thumb_shadows(false)).dark(|s| s.shadow(thumb_shadows(true)))
                         .ml(move || if on() { px(15.0) } else { px(0.0) })
-                        .transition(),),)}
+                        .transition().ease_spring(spring_snappy()),),)}
 fn kv_row(label: &'static str, control: impl IntoElement) -> View {
     view().flex_row().items_center()
         .gap(px(10.0))

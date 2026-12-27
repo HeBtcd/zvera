@@ -34,8 +34,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 static PREVIEW_DIR: OnceLock<PathBuf> = OnceLock::new();
-const STAGE_W: u32 = 520;
-const STAGE_H: u32 = 240;
+const STAGE_W: u32 = 580;
+const STAGE_H: u32 = 300;
 
 pub fn run_preview(out_dir: PathBuf) -> ExitCode {
     let _ = fs::create_dir_all(&out_dir);
@@ -92,8 +92,8 @@ fn PreviewApp() -> impl IntoElement {
     let vocab_export_flash = signal(false);
     let copied = signal(false);
 
-    let (light_stage, light_crop) = synthetic_backdrop_pair(PreviewBackdrop::LightArticle, STAGE_W, STAGE_H, 50, 40, 420, 140);
-    let (dark_stage, dark_crop) = synthetic_backdrop_pair(PreviewBackdrop::DarkIde, STAGE_W, STAGE_H, 50, 40, 420, 140);
+    let (light_stage, light_crop) = synthetic_backdrop_pair(PreviewBackdrop::LightArticle, STAGE_W, STAGE_H, 80, 80, 420, 140);
+    let (dark_stage, dark_crop) = synthetic_backdrop_pair(PreviewBackdrop::DarkIde, STAGE_W, STAGE_H, 80, 80, 420, 140);
     let stage_bg = signal(dark_stage.clone());
     let popup = PopupState::new();
     let direct = DirectInputState::new();
@@ -147,12 +147,12 @@ fn PreviewApp() -> impl IntoElement {
             sleep_ms(500).await;
             for (t, name) in [(SettingsTab::General, "settings_dark_general.png"), (SettingsTab::Engine, "settings_dark_engine.png"), (SettingsTab::Vocab, "settings_dark_vocab.png")] {
                 settings_tab.set(t);
-                sleep_ms(300).await;
+                sleep_ms(480).await;
                 capture_own_window("pv-set", &out_dir.join(name));
             }
             set_color_scheme(Appearance::Light);
             settings_tab.set(SettingsTab::General);
-            sleep_ms(260).await;
+            sleep_ms(480).await;
             capture_own_window("pv-set", &out_dir.join("settings_light_general.png"));
 
             set_open.set(false);
@@ -164,33 +164,34 @@ fn PreviewApp() -> impl IntoElement {
             popup.dict_entry.set(ser.clone());
             popup.status.set(PopupStatus::Done);
             pop_open.set(true);
-            sleep_ms(260).await;
+            sleep_ms(620).await;
             capture_own_window("pv-pop", &out_dir.join("popup_word_dark.png"));
 
             stage_bg.set(ls.clone());
             popup.backdrop.set(Some(lc.clone()));
             popup.glass_dark.set(false);
-            sleep_ms(220).await;
+            sleep_ms(260).await;
             capture_own_window("pv-pop", &out_dir.join("popup_word_light.png"));
 
-            stage_bg.set(ds);
-            popup.backdrop.set(Some(dc));
+            stage_bg.set(ds.clone());
+            popup.backdrop.set(Some(dc.clone()));
             popup.glass_dark.set(true);
             popup.dict_entry.set(None);
             popup.source.set("Attention Is All You Need".into());
             popup.mode.set(TranslateMode::Standard);
             popup.result.set("我们提出了一种全新的简单网络架构 Transformer，完全基于注意力机制，摒弃了循环与卷积结构。".into());
-            sleep_ms(220).await;
+            sleep_ms(260).await;
             capture_own_window("pv-pop", &out_dir.join("popup_paragraph_dark.png"));
 
             pop_open.set(false);
+            direct.backdrop.set(Some(dc));
             dir_open.set(true);
-            sleep_ms(260).await;
+            sleep_ms(620).await;
             capture_own_window("pv-dir", &out_dir.join("popup_direct_input_dark.png"));
 
             dir_open.set(false);
             bp_open.set(true);
-            sleep_ms(260).await;
+            sleep_ms(620).await;
             capture_own_window("pv-bp", &out_dir.join("bubble_and_rewrite_dark.png"));
 
             desktop::quit();
@@ -233,12 +234,12 @@ fn PreviewApp() -> impl IntoElement {
         }))
     });
 
-    let dir_win = desktop::window().id("pv-dir").title("pv-dir").default_size(size(px(STAGE_W as f32), px(250.0))).open(dir_open).content(move || {
+    let dir_win = desktop::window().id("pv-dir").title("pv-dir").default_size(size(px(STAGE_W as f32), px(340.0))).open(dir_open).content(move || {
         view().flex_1().bg(Color(0x1414_16FF)).items_center().justify_center().p(px(16.0))
-            .child(view().w(px(460.0)).child(render_direct_input_card(direct, |_| {}, |_| {}, || {}, || {}, || {})))
+            .child(view().w(px(548.0)).child(render_direct_input_card(direct, |_| {}, |_| {}, || {}, || {}, || {})))
     });
 
-    let bp_win = desktop::window().id("pv-bp").title("pv-bp").default_size(size(px(320.0), px(120.0))).open(bp_open).content(move || {
+    let bp_win = desktop::window().id("pv-bp").title("pv-bp").default_size(size(px(320.0), px(140.0))).open(bp_open).content(move || {
         view().flex_1().bg(Color(0x1414_16FF)).flex_row().items_center().justify_center().gap(px(28.0))
             .child(view().w(px((BUBBLE_SIZE + BUBBLE_SHADOW_INSET * 2) as f32)).h(px((BUBBLE_SIZE + BUBBLE_SHADOW_INSET * 2) as f32)).items_center().justify_center().child(render_bubble_pill(pill_dark, || {})))
             .child(view().w(px((REWRITE_ORB_SIZE + REWRITE_PILL_SHADOW_INSET * 2) as f32)).h(px((REWRITE_PILL_H + REWRITE_PILL_SHADOW_INSET * 2) as f32)).items_center().justify_center().child(render_rewrite_pill(pill_fsm, pill_msg, pill_dark)))
@@ -254,7 +255,7 @@ fn stage_view(bg: Signal<CapturedBackdrop>, child: impl IntoElement) -> impl Int
         .items_center()
         .justify_center()
         .child(image(move || bg.get().image).absolute().inset(px(0.0)))
-        .child(view().w(px(456.0)).child(child))
+        .child(view().w(px(508.0)).child(child))
 }
 
 async fn sleep_ms(ms: u64) {

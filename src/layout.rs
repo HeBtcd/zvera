@@ -1,5 +1,5 @@
 const GAP: i32 = 8;
-pub const POPUP_SHADOW_INSET: i32 = 18;
+pub const POPUP_SHADOW_INSET: i32 = 44;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bounds {
