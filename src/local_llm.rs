@@ -1,3 +1,4 @@
+use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -13,6 +14,69 @@ pub enum LocalLlmState {
     Running,
     Stopped,
     NotInstalled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetectedLocal {
+    Ollama {
+        endpoint: String,
+        models: Vec<String>,
+    },
+    LlamaServer {
+        endpoint: String,
+    },
+    None,
+}
+
+pub fn parse_ollama_tags(raw: &str) -> Vec<String> {
+    let Ok(val) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    if let Some(arr) = val.get("models").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                let trimmed = name.trim();
+                if !trimmed.is_empty() {
+                    names.push(trimmed.to_string());
+                }
+            }
+        }
+    }
+    names.sort();
+    names
+}
+
+pub fn detect_local_backend() -> DetectedLocal {
+    let agent = ureq::AgentBuilder::new()
+        .try_proxy_from_env(false)
+        .timeout_connect(Duration::from_millis(600))
+        .timeout_read(Duration::from_millis(600))
+        .timeout(Duration::from_millis(600))
+        .build();
+
+    if let Ok(resp) = agent.get("http://127.0.0.1:11434/api/tags").call() {
+        if (200..300).contains(&resp.status()) {
+            let models = resp
+                .into_string()
+                .map(|raw| parse_ollama_tags(&raw))
+                .unwrap_or_default();
+            return DetectedLocal::Ollama {
+                endpoint: "http://127.0.0.1:11434/v1/chat/completions".to_string(),
+                models,
+            };
+        }
+    }
+
+    if let Ok(resp) = agent.get("http://127.0.0.1:8080/health").call() {
+        if (200..300).contains(&resp.status()) {
+            return DetectedLocal::LlamaServer {
+                endpoint: "http://127.0.0.1:8080/v1/chat/completions".to_string(),
+            };
+        }
+    }
+
+    DetectedLocal::None
 }
 
 pub fn health_url_from_endpoint(endpoint: &str) -> String {
@@ -170,5 +234,16 @@ mod tests {
             LocalLlmState::Stopped
         );
         let _ = fs::remove_file(&existing_launcher);
+    }
+
+    #[test]
+    fn parses_ollama_tags_and_sorts() {
+        let raw = r#"{"models":[{"name":"qwen2.5:7b"},{"name":"gemma2:2b"},{"name":"  "},{"name":"qwen2.5:3b"}]}"#;
+        assert_eq!(
+            parse_ollama_tags(raw),
+            vec!["gemma2:2b", "qwen2.5:3b", "qwen2.5:7b"]
+        );
+        assert!(parse_ollama_tags("not json").is_empty());
+        assert!(parse_ollama_tags(r#"{"models":[]}"#).is_empty());
     }
 }

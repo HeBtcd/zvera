@@ -37,6 +37,7 @@ pub struct Config {
     pub deep_api_key: String,
     pub deep_model: String,
     pub local_llm_launcher: String,
+    pub onboarding_done: bool,
     pub openai: OpenAiConfig,
     pub http: HttpConfig,
 }
@@ -58,6 +59,7 @@ impl Default for Config {
             deep_api_key: String::new(),
             deep_model: String::new(),
             local_llm_launcher: String::new(),
+            onboarding_done: false,
             openai: OpenAiConfig::default(),
             http: HttpConfig::default(),
         }
@@ -336,6 +338,10 @@ impl Config {
         }
     }
 
+    pub fn needs_onboarding(&self) -> bool {
+        !self.onboarding_done && self.needs_setup()
+    }
+
     pub fn resolved_api_key(&self) -> String {
         expand_env_vars(self.openai.api_key.trim())
     }
@@ -548,10 +554,8 @@ model = "qwen2.5-3b"
         assert_eq!(cfg.deep_endpoint, "");
         assert_eq!(cfg.deep_api_key, "");
         assert_eq!(cfg.deep_model, "");
-        assert_eq!(
-            cfg.local_llm_launcher,
-            ""
-        );
+        assert_eq!(cfg.local_llm_launcher, "");
+        assert!(!cfg.onboarding_done);
         assert!(!cfg.has_deep_cloud());
         assert!(cfg.validate().is_ok());
     }
@@ -625,5 +629,27 @@ model = "qwen2.5-3b"
 
         cfg.rewrite_hotkey = "Alt+UnknownKey".to_string();
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn onboarding_flag_and_clean_defaults() {
+        let prev = env::var_os("OPENAI_API_KEY");
+        env::remove_var("OPENAI_API_KEY");
+
+        let mut cfg = Config::default();
+        assert_eq!(cfg.local_llm_launcher, "");
+        assert!(!cfg.onboarding_done);
+        assert!(cfg.needs_onboarding());
+
+        cfg.onboarding_done = true;
+        assert!(!cfg.needs_onboarding());
+
+        let mut ollama = Config::default();
+        apply_preset(&mut ollama, "ollama");
+        assert!(!ollama.needs_onboarding());
+
+        if let Some(val) = prev {
+            env::set_var("OPENAI_API_KEY", val);
+        }
     }
 }

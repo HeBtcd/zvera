@@ -1,12 +1,13 @@
 use crate::backdrop_capture::{synthetic_backdrop_pair, CapturedBackdrop, PreviewBackdrop};
 use crate::config::Config;
 use crate::glass::choose_glass_dark;
-use crate::local_llm::LocalLlmState;
+use crate::local_llm::{DetectedLocal, LocalLlmState};
 use crate::translator::TranslateMode;
 use crate::ui::{
-    render_bubble_pill, render_popup_card, render_rewrite_pill, render_settings_body, DraftState,
-    PopupActions, PopupFsm, PopupState, RewritePillFsm, SettingsTab, SettingsViewBindings,
-    BUBBLE_SIZE, REWRITE_ORB_SIZE, REWRITE_PILL_H, REWRITE_PILL_SHADOW_INSET,
+    render_bubble_pill, render_onboarding_body, render_popup_card, render_rewrite_pill,
+    render_settings_body, DraftState, OnboardingMode, OnboardingViewBindings, PopupActions,
+    PopupFsm, PopupState, RewritePillFsm, SettingsTab, SettingsViewBindings, BUBBLE_SIZE,
+    REWRITE_ORB_SIZE, REWRITE_PILL_H, REWRITE_PILL_SHADOW_INSET,
 };
 use crate::vocab::VocabEntry;
 use nsh_core::desktop::{
@@ -195,9 +196,31 @@ fn PreviewApp() -> impl IntoElement {
     };
 
     let settings_open = signal(true);
+    let onboarding_open = signal(false);
     let popup_open = signal(false);
     let bubble_open = signal(false);
     let pill_open = signal(false);
+
+    let ob_draft = DraftState::from_config(&cfg);
+    ob_draft
+        .endpoint
+        .set("http://127.0.0.1:11434/v1/chat/completions".to_string());
+    ob_draft.model.set("qwen2.5:3b".to_string());
+    ob_draft.api_key.set(String::new());
+    ob_draft.hotkey.set("Alt+Q".to_string());
+    ob_draft.ocr_hotkey.set("Alt+W".to_string());
+    ob_draft.rewrite_hotkey.set("Alt+E".to_string());
+    let ob_mode = signal(OnboardingMode::Local);
+    let ob_detected = signal(DetectedLocal::Ollama {
+        endpoint: "http://127.0.0.1:11434/v1/chat/completions".to_string(),
+        models: vec!["qwen2.5:3b".to_string(), "qwen2.5:7b".to_string()],
+    });
+    let ob_footer = signal(String::new());
+    let ob_footer_err = signal(false);
+    let ob_test_busy = signal(false);
+    let ob_ollama_models = signal(vec!["qwen2.5:3b".to_string(), "qwen2.5:7b".to_string()]);
+    let ob_ollama_status = signal(String::new());
+    let ob_cmd_copied = signal(false);
 
     spawn(async move {
         sleep_ms(1600).await;
@@ -287,6 +310,41 @@ fn PreviewApp() -> impl IntoElement {
         pill_open.set(true);
         sleep_ms(1100).await;
         capture_own_window("QT-Preview-Pill", &out_dir.join("pill_rewrite_done.png"));
+
+        pill_open.set(false);
+        set_color_scheme(Appearance::Dark);
+        ob_mode.set(OnboardingMode::Local);
+        ob_detected.set(DetectedLocal::Ollama {
+            endpoint: "http://127.0.0.1:11434/v1/chat/completions".to_string(),
+            models: vec!["qwen2.5:3b".to_string(), "qwen2.5:7b".to_string()],
+        });
+        ob_draft
+            .endpoint
+            .set("http://127.0.0.1:11434/v1/chat/completions".to_string());
+        ob_draft.model.set("qwen2.5:3b".to_string());
+        ob_ollama_models.set(vec!["qwen2.5:3b".to_string(), "qwen2.5:7b".to_string()]);
+        ob_footer.set(String::new());
+        onboarding_open.set(true);
+        sleep_ms(1200).await;
+        capture_own_window(
+            "QT-Preview-Onboarding",
+            &out_dir.join("onboarding_dark_local.png"),
+        );
+
+        set_color_scheme(Appearance::Light);
+        ob_mode.set(OnboardingMode::Cloud);
+        ob_draft.provider.set(crate::config::Provider::Openai);
+        ob_draft
+            .endpoint
+            .set("https://api.deepseek.com/v1/chat/completions".to_string());
+        ob_draft.model.set("deepseek-chat".to_string());
+        ob_draft.api_key.set(String::new());
+        ob_footer.set("84 ms · 你好，世界".to_string());
+        sleep_ms(1200).await;
+        capture_own_window(
+            "QT-Preview-Onboarding",
+            &out_dir.join("onboarding_light_cloud.png"),
+        );
 
         desktop::quit();
     });
@@ -455,8 +513,44 @@ fn PreviewApp() -> impl IntoElement {
                 )
         });
 
+    let mut ob_attrs = WindowAttributes::default();
+    ob_attrs.min_size = Some(Some(size(px(620.0), px(500.0))));
+    ob_attrs.backdrop = Some(Backdrop::Window);
+    let mut ob_title_bar = TitleBarOptions::default();
+    ob_title_bar.style = TitleBarStyle::Hidden;
+    ob_title_bar.controls = TitleBarControls::System;
+    ob_title_bar.height = Some(px(44.0));
+    ob_attrs.title_bar = Some(ob_title_bar);
+
+    let onboarding_win = desktop::window()
+        .id("preview-onboarding")
+        .title("QT-Preview-Onboarding")
+        .default_size(size(px(680.0), px(572.0)))
+        .attributes(ob_attrs)
+        .open(onboarding_open)
+        .content(move || {
+            render_onboarding_body(OnboardingViewBindings {
+                mode: ob_mode,
+                detected: ob_detected,
+                draft: ob_draft.clone(),
+                footer_status: ob_footer,
+                footer_is_err: ob_footer_err,
+                test_busy: ob_test_busy,
+                ollama_models: ob_ollama_models,
+                ollama_status: ob_ollama_status,
+                cmd_copied: ob_cmd_copied,
+                on_select_mode: Rc::new(|_| {}),
+                on_scan_ollama: Rc::new(|| {}),
+                on_test: Rc::new(|| {}),
+                on_complete: Rc::new(|| {}),
+                on_copy_pull_cmd: Rc::new(|| {}),
+                on_open_full_settings: Rc::new(|| {}),
+            })
+        });
+
     view()
         .child(settings_win)
+        .child(onboarding_win)
         .child(popup_win)
         .child(bubble_win)
         .child(pill_win)

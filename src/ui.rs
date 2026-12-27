@@ -18,7 +18,10 @@ use crate::glass::{
 };
 use crate::hooks::{start_hooks, HookEvent, HookShared};
 use crate::layout::{compute_popup_rect, grow_height_downward, Bounds, POPUP_SHADOW_INSET};
-use crate::local_llm::{probe_local_llm, start_local_llm, stop_local_llm, LocalLlmState};
+use crate::local_llm::{
+    detect_local_backend, probe_local_llm, start_local_llm, stop_local_llm, DetectedLocal,
+    LocalLlmState,
+};
 use crate::ocr::capture_and_ocr_region;
 use crate::translator::{
     classify_query, fetch_ollama_models, is_local_url, parse_dict_result,
@@ -81,8 +84,12 @@ pub(crate) struct Theme {
     pub ink_secondary: Color,
     pub ink_muted: Color,
     pub accent: Color,
-    pub accent_hover: Color,
     pub accent_soft: Color,
+    pub cta_bg: Color,
+    pub cta_hover: Color,
+    pub cta_ink: Color,
+    pub surface_selected: Color,
+    pub surface_selected_border: Color,
     pub ok: Color,
     pub ok_soft: Color,
     pub warn: Color,
@@ -90,10 +97,10 @@ pub(crate) struct Theme {
     pub err: Color,
     pub err_soft: Color,
     pub pill_track: Color,
-    pub pill_active: [f32; 3],
     pub white: Color,
     pub ink_hex: &'static str,
     pub ink_muted_hex: &'static str,
+    pub ok_hex: &'static str,
     pub err_hex: &'static str,
 }
 
@@ -102,66 +109,74 @@ impl Theme {
         if is_dark {
             Self {
                 is_dark: true,
-                sidebar: Color(0x0E10_15F2),
-                canvas: Color(0x1618_1FF2),
-                card: Color(0xFFFF_FF0B),
-                card_border: Color(0xFFFF_FF12),
-                well: Color(0x0000_0045),
-                well_hover: Color(0x0000_005C),
-                well_focus: Color(0x0000_0070),
-                btn: Color(0xFFFF_FF12),
-                btn_hover: Color(0xFFFF_FF1E),
-                divider: Color(0xFFFF_FF0F),
+                sidebar: Color(0x0A0C_11F5),
+                canvas: Color(0x1013_1AF5),
+                card: Color(0xFFFF_FF0A),
+                card_border: Color(0xFFFF_FF14),
+                well: Color(0x0000_004A),
+                well_hover: Color(0x0000_0060),
+                well_focus: Color(0x0000_0078),
+                btn: Color(0xFFFF_FF10),
+                btn_hover: Color(0xFFFF_FF1C),
+                divider: Color(0xFFFF_FF10),
                 ink: Color(0xF5F5_F7FF),
                 ink_secondary: Color(0xF5F5_F7B8),
                 ink_muted: Color(0xF5F5_F77A),
-                accent: Color(0x3291_FFFF),
-                accent_hover: Color(0x4CA2_FFFF),
-                accent_soft: Color(0x3291_FF2E),
-                ok: Color(0x34D3_99FF),
-                ok_soft: Color(0x34D3_9922),
+                accent: Color(0x64B5_FFFF),
+                accent_soft: Color(0x64B5_FF24),
+                cta_bg: Color(0xF5F5_F7FF),
+                cta_hover: Color(0xFFFF_FFFF),
+                cta_ink: Color(0x0B0D_12FF),
+                surface_selected: Color(0xFFFF_FF1E),
+                surface_selected_border: Color(0xFFFF_FF24),
+                ok: Color(0x30D1_58FF),
+                ok_soft: Color(0x30D1_5822),
                 warn: Color(0xFBBF_24FF),
                 warn_soft: Color(0xFBBF_2422),
-                err: Color(0xF871_71FF),
-                err_soft: Color(0xF871_7122),
-                pill_track: Color(0xFFFF_FF10),
-                pill_active: [0.22, 0.24, 0.30],
+                err: Color(0xFF45_3AFF),
+                err_soft: Color(0xFF45_3A22),
+                pill_track: Color(0xFFFF_FF0E),
                 white: Color(0xFFFF_FFFF),
                 ink_hex: "#F5F5F7",
                 ink_muted_hex: "#A1A1AA",
-                err_hex: "#F87171",
+                ok_hex: "#30D158",
+                err_hex: "#FF453A",
             }
         } else {
             Self {
                 is_dark: false,
-                sidebar: Color(0xEAEB_F0F2),
-                canvas: Color(0xF6F7_FAF5),
-                card: Color(0xFFFF_FFE6),
-                card_border: Color(0x0000_0010),
-                well: Color(0x0000_000A),
+                sidebar: Color(0xECEE_F2F5),
+                canvas: Color(0xF6F7_FAF8),
+                card: Color(0xFFFF_FFF2),
+                card_border: Color(0x0000_0011),
+                well: Color(0x0000_000B),
                 well_hover: Color(0x0000_0012),
                 well_focus: Color(0xFFFF_FFFF),
                 btn: Color(0x0000_000B),
                 btn_hover: Color(0x0000_0014),
-                divider: Color(0x0000_000F),
+                divider: Color(0x0000_0010),
                 ink: Color(0x1D1D_1FFF),
                 ink_secondary: Color(0x1D1D_1FAA),
                 ink_muted: Color(0x1D1D_1F78),
                 accent: Color(0x007A_FFFF),
-                accent_hover: Color(0x0066_D6FF),
-                accent_soft: Color(0x007A_FF1F),
-                ok: Color(0x1580_3DFF),
-                ok_soft: Color(0x1580_3D18),
+                accent_soft: Color(0x007A_FF1A),
+                cta_bg: Color(0x1D1D_1FFF),
+                cta_hover: Color(0x3333_36FF),
+                cta_ink: Color(0xFFFF_FFFF),
+                surface_selected: Color(0xFFFF_FFFF),
+                surface_selected_border: Color(0x0000_0016),
+                ok: Color(0x28CD_41FF),
+                ok_soft: Color(0x28CD_4118),
                 warn: Color(0xB453_09FF),
                 warn_soft: Color(0xB453_0918),
-                err: Color(0xDC26_26FF),
-                err_soft: Color(0xDC26_2618),
+                err: Color(0xFF3B_30FF),
+                err_soft: Color(0xFF3B_3018),
                 pill_track: Color(0x0000_000C),
-                pill_active: [0.99, 0.99, 1.0],
                 white: Color(0xFFFF_FFFF),
                 ink_hex: "#1D1D1F",
                 ink_muted_hex: "#6E6E73",
-                err_hex: "#DC2626",
+                ok_hex: "#28CD41",
+                err_hex: "#FF3B30",
             }
         }
     }
@@ -220,6 +235,10 @@ enum UiEvent {
     VocabExportFlashClear {
         gen: u64,
     },
+    OnboardingCmdCopiedClear {
+        gen: u64,
+    },
+    LocalDetected(DetectedLocal),
     OpenOcrOverlay,
     OcrCaptured {
         left: i32,
@@ -612,6 +631,31 @@ impl OcrOverlayState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OnboardingMode {
+    Local,
+    Cloud,
+}
+
+#[derive(Clone)]
+pub(crate) struct OnboardingViewBindings {
+    pub mode: Signal<OnboardingMode>,
+    pub detected: Signal<DetectedLocal>,
+    pub draft: DraftState,
+    pub footer_status: Signal<String>,
+    pub footer_is_err: Signal<bool>,
+    pub test_busy: Signal<bool>,
+    pub ollama_models: Signal<Vec<String>>,
+    pub ollama_status: Signal<String>,
+    pub cmd_copied: Signal<bool>,
+    pub on_select_mode: Rc<dyn Fn(OnboardingMode)>,
+    pub on_scan_ollama: Rc<dyn Fn()>,
+    pub on_test: Rc<dyn Fn()>,
+    pub on_complete: Rc<dyn Fn()>,
+    pub on_copy_pull_cmd: Rc<dyn Fn()>,
+    pub on_open_full_settings: Rc<dyn Fn()>,
+}
+
 #[derive(Clone)]
 pub(crate) struct SettingsViewBindings {
     pub tab: Signal<SettingsTab>,
@@ -652,14 +696,19 @@ pub fn App() -> impl IntoElement {
     let cfg_path =
         ensure_default_config().unwrap_or_else(|_| std::path::PathBuf::from("config.toml"));
     let initial_cfg = load_config(&cfg_path).unwrap_or_default();
-    let open_settings_initially = initial_cfg.needs_setup();
+    let open_onboarding_initially = initial_cfg.needs_onboarding();
     let vocab_path = default_vocab_path();
     let initial_vocab = load_vocab(&vocab_path);
 
     let live_cfg = signal(initial_cfg.clone());
     let draft = DraftState::from_config(&initial_cfg);
 
-    let settings_open = signal(open_settings_initially);
+    let onboarding_active = signal(open_onboarding_initially);
+    let onboarding_mode = signal(OnboardingMode::Cloud);
+    let onboarding_detected = signal(DetectedLocal::None);
+    let onboarding_touched = signal(false);
+    let onboarding_cmd_copied = signal(false);
+    let settings_open = signal(open_onboarding_initially);
     let settings_tab = signal(SettingsTab::General);
     let hotkey_status = signal(initial_cfg.hotkey.clone());
     let hotkey_err = signal(false);
@@ -734,6 +783,7 @@ pub fn App() -> impl IntoElement {
     let test_gen = Arc::new(AtomicU64::new(0));
     let saved_flash_gen = Arc::new(AtomicU64::new(0));
     let vocab_export_gen = Arc::new(AtomicU64::new(0));
+    let onboarding_copy_gen = Arc::new(AtomicU64::new(0));
     let ollama_gen = Arc::new(AtomicU64::new(0));
     let hotkey_reg_gen = Arc::new(AtomicU64::new(0));
     let last_scale_bits = Arc::new(AtomicU32::new(1.0f32.to_bits()));
@@ -778,6 +828,14 @@ pub fn App() -> impl IntoElement {
                 state,
                 status: String::new(),
             });
+        });
+    }
+
+    if open_onboarding_initially {
+        let tx_detect = ui_tx.clone();
+        thread::spawn(move || {
+            let detected = detect_local_backend();
+            let _ = tx_detect.send(UiEvent::LocalDetected(detected));
         });
     }
 
@@ -835,6 +893,7 @@ pub fn App() -> impl IntoElement {
                     }),
                     MenuItem::new("生词本").on_select(move || {
                         vocab_entries.set(load_vocab(&vpath_open));
+                        onboarding_active.set(false);
                         settings_tab.set(SettingsTab::Vocab);
                         if !settings_open.get_untracked() {
                             draft_vocab.apply_config(&live_cfg.get_untracked());
@@ -875,6 +934,8 @@ pub fn App() -> impl IntoElement {
         let test_gen = test_gen.clone();
         let saved_flash_gen = saved_flash_gen.clone();
         let vocab_export_gen = vocab_export_gen.clone();
+        let onboarding_copy_gen = onboarding_copy_gen.clone();
+        let draft_ev = draft.clone();
         let ollama_gen = ollama_gen.clone();
         let hotkey_reg_gen = hotkey_reg_gen.clone();
         let hook_shared = hook_shared.clone();
@@ -1187,6 +1248,34 @@ pub fn App() -> impl IntoElement {
                         if vocab_export_gen.load(Ordering::Acquire) == gen {
                             vocab_export_flash.set(false);
                         }
+                    }
+                    UiEvent::OnboardingCmdCopiedClear { gen } => {
+                        if onboarding_copy_gen.load(Ordering::Acquire) == gen {
+                            onboarding_cmd_copied.set(false);
+                        }
+                    }
+                    UiEvent::LocalDetected(det) => {
+                        let apply_auto = !onboarding_touched.get_untracked();
+                        match &det {
+                            DetectedLocal::Ollama { models, .. } if apply_auto => {
+                                onboarding_mode.set(OnboardingMode::Local);
+                                draft_ev.apply_preset_fields("ollama");
+                                ollama_models.set(models.clone());
+                                if let Some(first) = models.first() {
+                                    draft_ev.model.set(first.clone());
+                                }
+                                ollama_status.set(String::new());
+                            }
+                            DetectedLocal::LlamaServer { .. } if apply_auto => {
+                                onboarding_mode.set(OnboardingMode::Local);
+                                draft_ev.apply_preset_fields("llama-server");
+                                local_llm_state.set(LocalLlmState::Running);
+                                ollama_models.set(Vec::new());
+                                ollama_status.set(String::new());
+                            }
+                            _ => {}
+                        }
+                        onboarding_detected.set(det);
                     }
                     UiEvent::OpenOcrOverlay => {
                         bubble.dismiss(&hook_shared, &scale_bits);
@@ -1737,6 +1826,9 @@ pub fn App() -> impl IntoElement {
         let test_gen_settings = test_gen.clone();
         let saved_flash_gen_settings = saved_flash_gen.clone();
         let vocab_export_gen_settings = vocab_export_gen.clone();
+        let onboarding_copy_gen_settings = onboarding_copy_gen.clone();
+        let cfg_path_onboard = cfg_path.clone();
+        let hook_shared_onboard = hook_shared.clone();
         let ollama_gen_settings = ollama_gen.clone();
         let draft_open = draft.clone();
 
@@ -1989,7 +2081,118 @@ pub fn App() -> impl IntoElement {
                     })
                 };
 
-                render_settings_body(SettingsViewBindings {
+                let on_select_mode: Rc<dyn Fn(OnboardingMode)> = {
+                    let d = draft.clone();
+                    let scan_mode = on_scan_ollama.clone();
+                    Rc::new(move |mode: OnboardingMode| {
+                        onboarding_touched.set(true);
+                        onboarding_mode.set(mode);
+                        footer_status.set(String::new());
+                        footer_is_err.set(false);
+                        match mode {
+                            OnboardingMode::Local => {
+                                let ep_local = d.provider.get_untracked() == Provider::Openai
+                                    && is_local_url(&d.endpoint.get_untracked());
+                                if !ep_local {
+                                    match onboarding_detected.get_untracked() {
+                                        DetectedLocal::LlamaServer { .. } => {
+                                            d.apply_preset_fields("llama-server");
+                                        }
+                                        DetectedLocal::Ollama { models, .. } => {
+                                            d.apply_preset_fields("ollama");
+                                            if let Some(first) = models.first() {
+                                                d.model.set(first.clone());
+                                            }
+                                            ollama_models.set(models);
+                                        }
+                                        DetectedLocal::None => {
+                                            d.apply_preset_fields("ollama");
+                                            scan_mode();
+                                        }
+                                    }
+                                }
+                            }
+                            OnboardingMode::Cloud => {
+                                let is_cloud = match d.provider.get_untracked() {
+                                    Provider::Openai => !is_local_url(&d.endpoint.get_untracked()),
+                                    Provider::Http => !is_local_url(&d.http_url.get_untracked()),
+                                };
+                                if !is_cloud {
+                                    d.apply_preset_fields("deepseek");
+                                }
+                            }
+                        }
+                    })
+                };
+
+                let on_complete: Rc<dyn Fn()> = {
+                    let d = draft.clone();
+                    let cfg_p = cfg_path_onboard.clone();
+                    let hs = hook_shared_onboard.clone();
+                    let tx_n = tx_settings.clone();
+                    Rc::new(move || match d.to_config(&live_cfg.get_untracked()) {
+                        Ok(mut next) => {
+                            if next.needs_setup() {
+                                footer_is_err.set(true);
+                                footer_status.set("请填写 API Key 或切换本地离线".to_string());
+                                return;
+                            }
+                            next.onboarding_done = true;
+                            match save_config(&cfg_p, &next) {
+                                Ok(()) => {
+                                    hs.drag_enabled.store(next.drag_select, Ordering::Release);
+                                    let _ = tx_n.send(UiEvent::RegisterHotkeys {
+                                        quick: next.hotkey.clone(),
+                                        ocr: next.ocr_hotkey.clone(),
+                                        deep: next.deep_hotkey.clone(),
+                                        rewrite: next.rewrite_hotkey.clone(),
+                                    });
+                                    live_cfg.set(next);
+                                    footer_is_err.set(false);
+                                    footer_status.set(String::new());
+                                    onboarding_active.set(false);
+                                    settings_open.set(false);
+                                }
+                                Err(err) => {
+                                    footer_is_err.set(true);
+                                    footer_status.set(single_line(&err));
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            footer_is_err.set(true);
+                            footer_status.set(single_line(&err));
+                        }
+                    })
+                };
+
+                let on_copy_pull_cmd: Rc<dyn Fn()> = {
+                    let cgen = onboarding_copy_gen_settings.clone();
+                    let tx_c = tx_settings.clone();
+                    Rc::new(move || {
+                        let answer = set_clipboard_text("ollama pull qwen2.5:3b".to_string());
+                        spawn(async move {
+                            let _ = answer.await;
+                        });
+                        onboarding_cmd_copied.set(true);
+                        let my_gen = cgen.fetch_add(1, Ordering::AcqRel) + 1;
+                        let gen_ref = cgen.clone();
+                        let tx_clr = tx_c.clone();
+                        thread::spawn(move || {
+                            thread::sleep(Duration::from_millis(900));
+                            if gen_ref.load(Ordering::Acquire) == my_gen {
+                                let _ = tx_clr.send(UiEvent::OnboardingCmdCopiedClear {
+                                    gen: my_gen,
+                                });
+                            }
+                        });
+                    })
+                };
+
+                let on_open_full_settings: Rc<dyn Fn()> =
+                    Rc::new(move || onboarding_active.set(false));
+
+                let settings_bindings = SettingsViewBindings {
                     tab: settings_tab,
                     draft: draft.clone(),
                     hotkey_status,
@@ -2009,8 +2212,8 @@ pub fn App() -> impl IntoElement {
                     vocab_status,
                     vocab_export_flash,
                     on_save: do_save,
-                    on_test,
-                    on_scan_ollama,
+                    on_test: on_test.clone(),
+                    on_scan_ollama: on_scan_ollama.clone(),
                     on_toggle_login,
                     on_open_config,
                     on_local_llm_probe,
@@ -2019,7 +2222,31 @@ pub fn App() -> impl IntoElement {
                     on_vocab_speak,
                     on_vocab_delete,
                     on_vocab_export,
-                })
+                };
+
+                let onboarding_bindings = OnboardingViewBindings {
+                    mode: onboarding_mode,
+                    detected: onboarding_detected,
+                    draft: draft.clone(),
+                    footer_status,
+                    footer_is_err,
+                    test_busy,
+                    ollama_models,
+                    ollama_status,
+                    cmd_copied: onboarding_cmd_copied,
+                    on_select_mode,
+                    on_scan_ollama,
+                    on_test,
+                    on_complete,
+                    on_copy_pull_cmd,
+                    on_open_full_settings,
+                };
+
+                when(
+                    move || onboarding_active.get(),
+                    move || render_onboarding_body(onboarding_bindings.clone()),
+                )
+                .otherwise(move || render_settings_body(settings_bindings.clone()))
             })
     };
 
@@ -3393,9 +3620,18 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                                                                 .bg(move || {
                                                                                                     let t = current_theme();
                                                                                                     if model_sig.get() == val_bg {
-                                                                                                        t.accent_soft
+                                                                                                        t.surface_selected
                                                                                                     } else {
                                                                                                         t.btn
+                                                                                                    }
+                                                                                                })
+                                                                                                .border_1()
+                                                                                                .border_color(move || {
+                                                                                                    let t = current_theme();
+                                                                                                    if model_sig.get() == val_sel {
+                                                                                                        t.surface_selected_border
+                                                                                                    } else {
+                                                                                                        Color(0x0000_0000)
                                                                                                     }
                                                                                                 })
                                                                                                 .hover(|s| s.bg(move || current_theme().btn_hover))
@@ -3414,13 +3650,12 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                                                                         .text_color(move || {
                                                                                                             let t = current_theme();
                                                                                                             if model_sig.get() == val_tx {
-                                                                                                                t.accent
+                                                                                                                t.ink
                                                                                                             } else {
                                                                                                                 t.ink_secondary
                                                                                                             }
                                                                                                         }),
                                                                                                 )
-                                                                                                .selected(move || model_sig.get() == val_sel)
                                                                                         },
                                                                                     )),
                                                                             )
@@ -3792,7 +4027,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                 if saved_flash.get() {
                                     t.ok
                                 } else {
-                                    t.accent
+                                    t.cta_bg
                                 }
                             })
                             .hover(|s| {
@@ -3801,7 +4036,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                     if saved_flash.get() {
                                         t.ok
                                     } else {
-                                        t.accent_hover
+                                        t.cta_hover
                                     }
                                 })
                             })
@@ -3832,7 +4067,14 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                     .text_size(px(12.0))
                                     .line_height(px(16.0))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || current_theme().white),
+                                    .text_color(move || {
+                                        let t = current_theme();
+                                        if saved_flash.get() {
+                                            t.white
+                                        } else {
+                                            t.cta_ink
+                                        }
+                                    }),
                             ),
                     ),
             )
@@ -3848,6 +4090,760 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
         .child(action_bar);
 
     view().flex_1().flex_row().child(sidebar).child(main_pane)
+}
+
+pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElement {
+    let mode = b.mode;
+    let detected = b.detected;
+    let draft = b.draft;
+    let footer_status = b.footer_status;
+    let footer_is_err = b.footer_is_err;
+    let test_busy = b.test_busy;
+    let ollama_models = b.ollama_models;
+    let ollama_status = b.ollama_status;
+    let cmd_copied = b.cmd_copied;
+    let on_select_mode = b.on_select_mode;
+    let on_scan_ollama = b.on_scan_ollama;
+    let on_test = b.on_test;
+    let on_complete = b.on_complete;
+    let on_copy_pull_cmd = b.on_copy_pull_cmd;
+    let on_open_full_settings = b.on_open_full_settings;
+
+    let local_presets: Vec<_> = PRESETS
+        .iter()
+        .filter(|p| p.id == "ollama" || p.id == "llama-server")
+        .collect();
+    let cloud_presets: Vec<_> = PRESETS
+        .iter()
+        .filter(|p| p.group == PresetGroup::Cloud)
+        .collect();
+
+    let sel_local = on_select_mode.clone();
+    let sel_cloud = on_select_mode.clone();
+    let d_local_card = draft.clone();
+    let d_cloud_card = draft.clone();
+    let d_hotkey = draft.clone();
+    let scan_local = on_scan_ollama.clone();
+    let scan_cloud = on_scan_ollama.clone();
+    let scan_btn = on_scan_ollama.clone();
+    let copy_cmd_cb = on_copy_pull_cmd.clone();
+    let done_local = on_complete.clone();
+    let done_cloud = on_complete.clone();
+    let done_bar = on_complete.clone();
+    let test_bar = on_test.clone();
+    let open_full = on_open_full_settings.clone();
+
+    let title_drag = view()
+        .h(px(44.0))
+        .w_full()
+        .flex_shrink(0.0)
+        .window_drag(true);
+
+    let brand_header = view()
+        .items_center()
+        .gap(px(12.0))
+        .child(svg(icon_tray_badge()).size(px(52.0)).flex_shrink(0.0))
+        .child(
+            text("QuickTranslate")
+                .font_family(UI_FONT)
+                .text_size(px(20.0))
+                .line_height(px(26.0))
+                .letter_spacing(px(-0.4))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || current_theme().ink),
+        );
+
+    let segmented = view()
+        .w_full()
+        .h(px(34.0))
+        .p(px(3.0))
+        .rounded_full()
+        .bg(move || current_theme().pill_track)
+        .flex_row()
+        .items_center()
+        .gap(px(3.0))
+        .child(
+            button()
+                .flex_1()
+                .h_full()
+                .rounded_full()
+                .border_1()
+                .border_color(move || {
+                    let t = current_theme();
+                    if mode.get() == OnboardingMode::Local {
+                        t.surface_selected_border
+                    } else {
+                        Color(0x0000_0000)
+                    }
+                })
+                .bg(move || {
+                    let t = current_theme();
+                    if mode.get() == OnboardingMode::Local {
+                        t.surface_selected
+                    } else {
+                        Color(0x0000_0000)
+                    }
+                })
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(7.0))
+                .active(|s| s.scale(0.985))
+                .focus_visible(|s| {
+                    s.outline(px(2.0))
+                        .outline_color(move || current_theme().accent)
+                        .outline_offset(px(1.0))
+                })
+                .transition_colors()
+                .duration(move || motion_ms(140.0))
+                .selected(move || mode.get() == OnboardingMode::Local)
+                .on_press(move || sel_local(OnboardingMode::Local))
+                .child(when(
+                    move || detected.get() != DetectedLocal::None,
+                    move || {
+                        view()
+                            .size(px(6.0))
+                            .rounded_full()
+                            .flex_shrink(0.0)
+                            .bg(move || current_theme().ok)
+                    },
+                ))
+                .child(
+                    text("本地离线")
+                        .font_family(UI_FONT)
+                        .text_size(px(12.5))
+                        .line_height(px(16.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || {
+                            let t = current_theme();
+                            if mode.get() == OnboardingMode::Local {
+                                t.ink
+                            } else {
+                                t.ink_muted
+                            }
+                        }),
+                ),
+        )
+        .child(
+            button()
+                .flex_1()
+                .h_full()
+                .rounded_full()
+                .border_1()
+                .border_color(move || {
+                    let t = current_theme();
+                    if mode.get() == OnboardingMode::Cloud {
+                        t.surface_selected_border
+                    } else {
+                        Color(0x0000_0000)
+                    }
+                })
+                .bg(move || {
+                    let t = current_theme();
+                    if mode.get() == OnboardingMode::Cloud {
+                        t.surface_selected
+                    } else {
+                        Color(0x0000_0000)
+                    }
+                })
+                .items_center()
+                .justify_center()
+                .active(|s| s.scale(0.985))
+                .focus_visible(|s| {
+                    s.outline(px(2.0))
+                        .outline_color(move || current_theme().accent)
+                        .outline_offset(px(1.0))
+                })
+                .transition_colors()
+                .duration(move || motion_ms(140.0))
+                .selected(move || mode.get() == OnboardingMode::Cloud)
+                .on_press(move || sel_cloud(OnboardingMode::Cloud))
+                .child(
+                    text("云端 API")
+                        .font_family(UI_FONT)
+                        .text_size(px(12.5))
+                        .line_height(px(16.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || {
+                            let t = current_theme();
+                            if mode.get() == OnboardingMode::Cloud {
+                                t.ink
+                            } else {
+                                t.ink_muted
+                            }
+                        }),
+                ),
+        );
+
+    let config_card = when(
+        move || mode.get() == OnboardingMode::Local,
+        move || {
+            let d = d_local_card.clone();
+            let d_ep = d_local_card.clone();
+            let d_m = d_local_card.clone();
+            let d_chips = d_local_card.clone();
+            let lp_i = local_presets.clone();
+            let scan_p = scan_local.clone();
+            let scan_b = scan_btn.clone();
+            let cc_i = copy_cmd_cb.clone();
+            let sub_ep = submit_cb(&done_local);
+            let sub_m = submit_cb(&done_local);
+
+            view()
+                .w_full()
+                .rounded(px(14.0))
+                .border_curve(BorderCurve::Continuous)
+                .bg(move || current_theme().card)
+                .border_1()
+                .border_color(move || current_theme().card_border)
+                .overflow_hidden()
+                .child(
+                    view()
+                        .px(px(14.0))
+                        .py(px(9.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(row_label("预设"))
+                        .child(
+                            view()
+                                .flex_1()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap(px(6.0))
+                                .children(lp_i.iter().map(|p| {
+                                    preset_pill(
+                                        p.id,
+                                        p.label,
+                                        d.clone(),
+                                        footer_status,
+                                        footer_is_err,
+                                        ollama_models,
+                                        ollama_status,
+                                        scan_p.clone(),
+                                    )
+                                })),
+                        ),
+                )
+                .child(inset_divider())
+                .child(kv_row(
+                    "接口地址",
+                    well_single_input(
+                        "接口地址",
+                        "http://127.0.0.1:11434/v1/chat/completions",
+                        d_ep.endpoint,
+                        sub_ep,
+                    ),
+                ))
+                .child(inset_divider())
+                .child(
+                    view()
+                        .px(px(14.0))
+                        .py(px(8.0))
+                        .gap(px(7.0))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(row_label("模型名称"))
+                                .child(
+                                    view()
+                                        .flex_1()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child(
+                                            view().flex_1().child(well_single_input(
+                                                "模型名称",
+                                                "qwen2.5:3b",
+                                                d_m.model,
+                                                sub_m,
+                                            )),
+                                        )
+                                        .child(tonal_icon_pill(
+                                            "扫描",
+                                            || icon_refresh(current_theme().ink_muted_hex),
+                                            move || scan_b(),
+                                        )),
+                                ),
+                        )
+                        .child(when(
+                            move || {
+                                !ollama_models.get().is_empty()
+                                    || !ollama_status.get().is_empty()
+                            },
+                            move || {
+                                let dc = d_chips.clone();
+                                view()
+                                    .pl(px(84.0))
+                                    .gap(px(6.0))
+                                    .child(when(
+                                        move || !ollama_status.get().is_empty(),
+                                        move || {
+                                            text(move || ollama_status.get())
+                                                .font_family(UI_FONT)
+                                                .text_size(px(11.0))
+                                                .line_height(px(15.0))
+                                                .text_color(move || current_theme().ink_muted)
+                                        },
+                                    ))
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .flex_wrap()
+                                            .gap(px(6.0))
+                                            .children(
+                                                ollama_models.get().into_iter().map(move |m| {
+                                                    let m_cmp = m.clone();
+                                                    let m_bd = m.clone();
+                                                    let m_set = m.clone();
+                                                    let m_lbl = m.clone();
+                                                    let d_set = dc.clone();
+                                                    let d_act = dc.clone();
+                                                    let d_bd = dc.clone();
+                                                    let d_txt = dc.clone();
+                                                    button()
+                                                        .h(px(24.0))
+                                                        .px(px(10.0))
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .rounded_full()
+                                                        .border_1()
+                                                        .border_color(move || {
+                                                            let t = current_theme();
+                                                            if d_bd.model.get() == m_bd {
+                                                                t.surface_selected_border
+                                                            } else {
+                                                                Color(0x0000_0000)
+                                                            }
+                                                        })
+                                                        .bg(move || {
+                                                            let t = current_theme();
+                                                            if d_act.model.get() == m_cmp {
+                                                                t.surface_selected
+                                                            } else {
+                                                                t.btn
+                                                            }
+                                                        })
+                                                        .hover(|s| {
+                                                            s.bg(move || current_theme().btn_hover)
+                                                        })
+                                                        .focus_visible(|s| {
+                                                            s.outline(px(2.0)).outline_color(
+                                                                move || current_theme().accent,
+                                                            )
+                                                        })
+                                                        .on_press(move || {
+                                                            d_set.model.set(m_set.clone());
+                                                        })
+                                                        .child(
+                                                            text(m_lbl)
+                                                                .font_family(UI_FONT)
+                                                                .text_size(px(11.5))
+                                                                .line_height(px(15.0))
+                                                                .font_weight(FontWeight::MEDIUM)
+                                                                .text_color(move || {
+                                                                    let t = current_theme();
+                                                                    if d_txt.model.get() == m {
+                                                                        t.ink
+                                                                    } else {
+                                                                        t.ink_secondary
+                                                                    }
+                                                                }),
+                                                        )
+                                                }),
+                                            ),
+                                    )
+                            },
+                        )),
+                )
+                .child(when(
+                    move || detected.get() == DetectedLocal::None,
+                    move || {
+                        let cc_btn = cc_i.clone();
+                        view().child(inset_divider()).child(
+                            view()
+                                .px(px(14.0))
+                                .py(px(8.0))
+                                .flex_row()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(row_label("安装命令"))
+                                .child(
+                                    button()
+                                        .flex_1()
+                                        .h(px(30.0))
+                                        .px(px(11.0))
+                                        .rounded(px(8.0))
+                                        .border_curve(BorderCurve::Continuous)
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .bg(move || current_theme().well)
+                                        .hover(|s| s.bg(move || current_theme().well_hover))
+                                        .active(|s| s.scale(0.99))
+                                        .focus_visible(|s| {
+                                            s.outline(px(2.0))
+                                                .outline_color(move || current_theme().accent)
+                                        })
+                                        .accessibility_label("复制 Ollama 拉取命令")
+                                        .on_press(move || cc_btn())
+                                        .child(
+                                            text("ollama pull qwen2.5:3b")
+                                                .font_family("Cascadia Mono, Consolas, monospace")
+                                                .text_size(px(11.5))
+                                                .line_height(px(15.0))
+                                                .text_color(move || current_theme().ink_secondary),
+                                        )
+                                        .child(
+                                            svg(move || {
+                                                let t = current_theme();
+                                                if cmd_copied.get() {
+                                                    icon_check(t.ok_hex)
+                                                } else {
+                                                    icon_copy(t.ink_muted_hex)
+                                                }
+                                            })
+                                            .size(px(13.0))
+                                            .flex_shrink(0.0),
+                                        ),
+                                ),
+                        )
+                    },
+                ))
+        },
+    )
+    .otherwise(move || {
+        let d = d_cloud_card.clone();
+        let d_k = d_cloud_card.clone();
+        let d_m = d_cloud_card.clone();
+        let d_a = d_cloud_card.clone();
+        let cp_i = cloud_presets.clone();
+        let scan_p = scan_cloud.clone();
+        let sub_k = submit_cb(&done_cloud);
+        let sub_m = submit_cb(&done_cloud);
+        let sub_a = submit_cb(&done_cloud);
+
+        view()
+            .w_full()
+            .rounded(px(14.0))
+            .border_curve(BorderCurve::Continuous)
+            .bg(move || current_theme().card)
+            .border_1()
+            .border_color(move || current_theme().card_border)
+            .overflow_hidden()
+            .child(
+                view()
+                    .px(px(14.0))
+                    .py(px(9.0))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(row_label("预设"))
+                    .child(
+                        view()
+                            .flex_1()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap(px(6.0))
+                            .children(cp_i.iter().map(|p| {
+                                preset_pill(
+                                    p.id,
+                                    p.label,
+                                    d.clone(),
+                                    footer_status,
+                                    footer_is_err,
+                                    ollama_models,
+                                    ollama_status,
+                                    scan_p.clone(),
+                                )
+                            })),
+                    ),
+            )
+            .child(inset_divider())
+            .child(
+                when(
+                    move || d_k.provider.get() == Provider::Openai,
+                    move || {
+                        let dm = d_m.clone();
+                        let sk = sub_k.clone();
+                        let sm = sub_m.clone();
+                        view()
+                            .child(kv_row(
+                                "API Key",
+                                secret_input_row(
+                                    "API Key",
+                                    "sk-…",
+                                    dm.api_key,
+                                    dm.show_key,
+                                    sk,
+                                ),
+                            ))
+                            .child(inset_divider())
+                            .child(kv_row(
+                                "模型名称",
+                                well_single_input(
+                                    "模型名称",
+                                    "deepseek-chat",
+                                    dm.model,
+                                    sm,
+                                ),
+                            ))
+                    },
+                )
+                .otherwise(move || {
+                    let sa = sub_a.clone();
+                    kv_row(
+                        "授权头",
+                        secret_input_row(
+                            "Authorization",
+                            "DeepL-Auth-Key …",
+                            d_a.http_auth,
+                            d_a.show_key,
+                            sa,
+                        ),
+                    )
+                }),
+            )
+    });
+
+    let hotkey_strip = view()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(18.0))
+        .pt(px(4.0))
+        .child(welcome_keycap(d_hotkey.hotkey, "翻译"))
+        .child(
+            text("·")
+                .font_family(UI_FONT)
+                .text_size(px(12.0))
+                .text_color(move || current_theme().ink_muted),
+        )
+        .child(welcome_keycap(d_hotkey.rewrite_hotkey, "改写"))
+        .child(
+            text("·")
+                .font_family(UI_FONT)
+                .text_size(px(12.0))
+                .text_color(move || current_theme().ink_muted),
+        )
+        .child(welcome_keycap(d_hotkey.ocr_hotkey, "截图"));
+
+    let center = scroll().flex_1().child(
+        view()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .px(px(28.0))
+            .py(px(18.0))
+            .child(
+                view()
+                    .w_full()
+                    .max_w(px(500.0))
+                    .items_center()
+                    .gap(px(18.0))
+                    .child(brand_header)
+                    .child(segmented)
+                    .child(config_card)
+                    .child(hotkey_strip),
+            ),
+    );
+
+    let action_bar = view()
+        .h(px(56.0))
+        .px(px(24.0))
+        .flex_shrink(0.0)
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .border_t_1()
+        .border_color(move || current_theme().divider)
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_row()
+                .items_center()
+                .gap(px(14.0))
+                .overflow_hidden()
+                .child(
+                    button()
+                        .h(px(28.0))
+                        .px(px(4.0))
+                        .flex_shrink(0.0)
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .focus_visible(|s| {
+                            s.outline(px(2.0))
+                                .outline_color(move || current_theme().accent)
+                                .outline_offset(px(2.0))
+                        })
+                        .on_press(move || open_full())
+                        .child(
+                            text("完整设置")
+                                .font_family(UI_FONT)
+                                .text_size(px(12.0))
+                                .line_height(px(16.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || current_theme().ink_muted),
+                        ),
+                )
+                .child(when(
+                    move || !footer_status.get().is_empty(),
+                    move || {
+                        view()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(view().size(px(6.0)).rounded_full().flex_shrink(0.0).bg(
+                                move || {
+                                    let t = current_theme();
+                                    if footer_is_err.get() {
+                                        t.err
+                                    } else {
+                                        t.ok
+                                    }
+                                },
+                            ))
+                            .child(
+                                text(move || footer_status.get())
+                                    .font_family(UI_FONT)
+                                    .text_size(px(12.0))
+                                    .line_height(px(16.0))
+                                    .tabular_nums()
+                                    .truncate()
+                                    .accessibility_live_region(|| LiveRegion::Polite)
+                                    .text_color(move || {
+                                        let t = current_theme();
+                                        if footer_is_err.get() {
+                                            t.err
+                                        } else {
+                                            t.ink_secondary
+                                        }
+                                    }),
+                            )
+                    },
+                )),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .flex_shrink(0.0)
+                .child(
+                    button()
+                        .h(px(32.0))
+                        .px(px(14.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(move || current_theme().btn)
+                        .hover(|s| s.bg(move || current_theme().btn_hover))
+                        .active(|s| s.scale(0.97))
+                        .focus_visible(|s| {
+                            s.outline(px(2.0))
+                                .outline_color(move || current_theme().accent)
+                                .outline_offset(px(2.0))
+                        })
+                        .busy(test_busy)
+                        .disabled(test_busy)
+                        .on_press(move || test_bar())
+                        .child(
+                            text(move || {
+                                if test_busy.get() {
+                                    "测试中…"
+                                } else {
+                                    "测试连接"
+                                }
+                            })
+                            .font_family(UI_FONT)
+                            .text_size(px(12.0))
+                            .line_height(px(16.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || current_theme().ink),
+                        ),
+                )
+                .child(
+                    button()
+                        .h(px(32.0))
+                        .px(px(18.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(move || current_theme().cta_bg)
+                        .hover(|s| s.bg(move || current_theme().cta_hover))
+                        .active(|s| s.scale(0.97))
+                        .focus_visible(|s| {
+                            s.outline(px(2.0))
+                                .outline_color(move || current_theme().accent)
+                                .outline_offset(px(2.0))
+                        })
+                        .on_press(move || done_bar())
+                        .child(
+                            text("开始使用")
+                                .font_family(UI_FONT)
+                                .text_size(px(12.0))
+                                .line_height(px(16.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || current_theme().cta_ink),
+                        ),
+                ),
+        );
+
+    view()
+        .flex_1()
+        .bg(move || current_theme().canvas)
+        .child(title_drag)
+        .child(center)
+        .child(action_bar)
+}
+
+fn welcome_keycap(key_sig: Signal<String>, caption: &'static str) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            view()
+                .h(px(21.0))
+                .px(px(7.0))
+                .rounded(px(5.0))
+                .border_curve(BorderCurve::Continuous)
+                .border_1()
+                .border_color(move || current_theme().card_border)
+                .bg(move || current_theme().well)
+                .items_center()
+                .justify_center()
+                .child(
+                    text(move || {
+                        let k = key_sig.get();
+                        if k.trim().is_empty() {
+                            "—".to_string()
+                        } else {
+                            k
+                        }
+                    })
+                    .font_family(UI_FONT)
+                    .text_size(px(10.5))
+                    .line_height(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .tabular_nums()
+                    .text_color(move || current_theme().ink_secondary),
+                ),
+        )
+        .child(
+            text(caption)
+                .font_family(UI_FONT)
+                .text_size(px(11.5))
+                .line_height(px(15.0))
+                .text_color(move || current_theme().ink_muted),
+        )
 }
 
 fn endpoint_host(endpoint: &str) -> String {
@@ -4891,6 +5887,7 @@ fn preset_pill(
     on_scan: Rc<dyn Fn()>,
 ) -> impl IntoElement {
     let d_bg = d.clone();
+    let d_bd = d.clone();
     let d_hv = d.clone();
     let d_sel = d.clone();
     let d_tx = d.clone();
@@ -4902,6 +5899,20 @@ fn preset_pill(
         .items_center()
         .justify_center()
         .rounded_full()
+        .border_1()
+        .border_color(move || {
+            let t = current_theme();
+            if matches_preset(
+                id,
+                d_bd.provider.get(),
+                &d_bd.endpoint.get(),
+                &d_bd.http_url.get(),
+            ) {
+                t.surface_selected_border
+            } else {
+                Color(0x0000_0000)
+            }
+        })
         .bg(move || {
             let t = current_theme();
             if matches_preset(
@@ -4910,7 +5921,7 @@ fn preset_pill(
                 &d_bg.endpoint.get(),
                 &d_bg.http_url.get(),
             ) {
-                t.accent
+                t.surface_selected
             } else {
                 t.btn
             }
@@ -4924,7 +5935,7 @@ fn preset_pill(
                     &d_hv.endpoint.get(),
                     &d_hv.http_url.get(),
                 ) {
-                    t.accent_hover
+                    t.surface_selected
                 } else {
                     t.btn_hover
                 }
@@ -4972,9 +5983,9 @@ fn preset_pill(
                         &d_tx.endpoint.get(),
                         &d_tx.http_url.get(),
                     ) {
-                        t.white
-                    } else {
                         t.ink
+                    } else {
+                        t.ink_secondary
                     }
                 }),
         )
@@ -5040,7 +6051,7 @@ fn live_glass_preview() -> impl IntoElement {
                         .h(px(18.0))
                         .px(px(6.0))
                         .rounded_full()
-                        .bg(move || current_theme().accent_soft)
+                        .bg(move || current_theme().btn)
                         .items_center()
                         .justify_center()
                         .child(
@@ -5049,7 +6060,7 @@ fn live_glass_preview() -> impl IntoElement {
                                 .text_size(px(11.0))
                                 .line_height(px(14.0))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || current_theme().accent),
+                                .text_color(move || current_theme().ink_secondary),
                         ),
                 )
                 .child(
@@ -5872,6 +6883,26 @@ fn tray_badge_rgba() -> ImageSrc {
     let mut pixels = vec![0u8; size * size * 4];
     let inv = 1.0f32 / (hi as f32);
 
+    let bez = |p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f32| -> (f32, f32) {
+        let u = 1.0 - t;
+        let x = u * u * u * p0.0 + 3.0 * u * u * t * p1.0 + 3.0 * u * t * t * p2.0 + t * t * t * p3.0;
+        let y = u * u * u * p0.1 + 3.0 * u * u * t * p1.1 + 3.0 * u * t * t * p2.1 + t * t * t * p3.1;
+        (x, y)
+    };
+    let sample_curve = |p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32)| -> Vec<(f32, f32)> {
+        (0..=20).map(|i| bez(p0, p1, p2, p3, i as f32 / 20.0)).collect()
+    };
+    let curves: [Vec<(f32, f32)>; 6] = [
+        sample_curve((92.0, 137.0), (135.6, 161.3), (145.2, 171.3), (205.8, 140.9)),
+        sample_curve((205.8, 140.9), (217.0, 135.3), (273.0, 106.8), (288.6, 144.5)),
+        sample_curve((288.6, 144.5), (312.2, 201.8), (188.0, 289.1), (147.8, 290.8)),
+        sample_curve((147.8, 290.8), (115.7, 292.2), (99.6, 241.1), (136.1, 222.1)),
+        sample_curve((136.1, 222.1), (196.5, 190.6), (273.6, 314.7), (366.3, 328.5)),
+        sample_curve((366.3, 328.5), (410.4, 335.1), (431.3, 312.1), (412.1, 261.7)),
+    ];
+    let tail = sample_curve((412.1, 261.7), (403.3, 238.4), (375.9, 182.6), (341.7, 196.7));
+    let stem = sample_curve((341.7, 196.7), (298.1, 214.7), (283.7, 331.7), (249.7, 385.8));
+
     let seg_dist = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32| -> f32 {
         let vx = bx - ax;
         let vy = by - ay;
@@ -5887,13 +6918,26 @@ fn tray_badge_rgba() -> ImageSrc {
         let dy = py - (ay + vy * t);
         (dx * dx + dy * dy).sqrt()
     };
+    let poly_dist = |px: f32, py: f32, pts: &[(f32, f32)]| -> f32 {
+        let mut m = f32::MAX;
+        for w in pts.windows(2) {
+            let d = seg_dist(px, py, w[0].0, w[0].1, w[1].0, w[1].1);
+            if d < m {
+                m = d;
+            }
+        }
+        m
+    };
 
-    let rounded_sdf = |px: f32, py: f32, half: f32, r: f32| -> f32 {
-        let qx = (px - 16.0).abs() - half + r;
-        let qy = (py - 16.0).abs() - half + r;
-        let ox = qx.max(0.0);
-        let oy = qy.max(0.0);
-        (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - r
+    let squircle_sdf = |px: f32, py: f32, half: f32, r: f32| -> f32 {
+        let n = 4.2f32;
+        let dx = ((px - 256.0).abs() - (half - r)).max(0.0);
+        let dy = ((py - 256.0).abs() - (half - r)).max(0.0);
+        if dx > 0.0 || dy > 0.0 {
+            (dx.powf(n) + dy.powf(n)).powf(1.0 / n) - r
+        } else {
+            ((px - 256.0).abs() - half).max((py - 256.0).abs() - half)
+        }
     };
 
     for y in 0..size {
@@ -5904,31 +6948,28 @@ fn tray_badge_rgba() -> ImageSrc {
             let mut acc_a = 0.0f32;
             for sy in 0..ss {
                 for sx in 0..ss {
-                    let fx = (x * ss + sx) as f32 * inv * 32.0 + 0.125;
-                    let fy = (y * ss + sy) as f32 * inv * 32.0 + 0.125;
-                    let sd = rounded_sdf(fx, fy, 15.0, 8.5);
+                    let fx = (x * ss + sx) as f32 * inv * 512.0 + 2.0;
+                    let fy = (y * ss + sy) as f32 * inv * 512.0 + 2.0;
+                    let sd = squircle_sdf(fx, fy, 240.0, 96.0);
                     if sd > 0.0 {
                         continue;
                     }
-                    let t = ((fx + fy) / 64.0).clamp(0.0, 1.0);
-                    let mut r = 59.0 + (29.0 - 59.0) * t;
-                    let mut g = 155.0 + (94.0 - 155.0) * t;
-                    let mut b = 255.0;
+                    let mut r = 14.0f32;
+                    let mut g = 19.0f32;
+                    let mut b = 32.0f32;
 
-                    if sd > -1.3 {
-                        r = r * 0.72 + 255.0 * 0.28;
-                        g = g * 0.72 + 255.0 * 0.28;
-                        b = b * 0.72 + 255.0 * 0.28;
+                    if sd > -14.0 {
+                        r = r * 0.80 + 255.0 * 0.20;
+                        g = g * 0.80 + 255.0 * 0.20;
+                        b = b * 0.80 + 255.0 * 0.20;
                     }
 
-                    let d_wen = seg_dist(fx, fy, 7.5, 11.2, 18.0, 11.2)
-                        .min(seg_dist(fx, fy, 12.75, 7.4, 12.75, 11.2))
-                        .min(seg_dist(fx, fy, 10.2, 11.2, 16.4, 19.0))
-                        .min(seg_dist(fx, fy, 15.4, 11.2, 9.5, 18.5));
-                    let d_a = seg_dist(fx, fy, 17.1, 24.4, 20.6, 15.2)
-                        .min(seg_dist(fx, fy, 20.6, 15.2, 24.1, 24.4))
-                        .min(seg_dist(fx, fy, 18.3, 21.6, 22.9, 21.6));
-                    if d_wen.min(d_a) <= 1.25 {
+                    let mut dm = f32::MAX;
+                    for c in &curves {
+                        dm = dm.min(poly_dist(fx, fy, c));
+                    }
+                    dm = dm.min(poly_dist(fx, fy, &tail)).min(poly_dist(fx, fy, &stem));
+                    if dm <= 21.0 {
                         r = 255.0;
                         g = 255.0;
                         b = 255.0;
@@ -6213,8 +7254,6 @@ fn sidebar_nav_item_with_badge(
     badge_fn: impl Fn() -> Option<String> + Copy + 'static,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let has_pill_shader = pill_shader().is_some();
-
     button()
         .w_full()
         .h(px(34.0))
@@ -6226,12 +7265,29 @@ fn sidebar_nav_item_with_badge(
         .items_center()
         .justify_between()
         .gap(px(8.0))
+        .bg(move || {
+            let t = current_theme();
+            if active() {
+                if t.is_dark {
+                    Color(0xFFFF_FF14)
+                } else {
+                    Color(0x0000_000E)
+                }
+            } else {
+                Color(0x0000_0000)
+            }
+        })
         .hover(|s| {
             s.bg(move || {
+                let t = current_theme();
                 if active() {
-                    Color(0x0000_0000)
+                    if t.is_dark {
+                        Color(0xFFFF_FF18)
+                    } else {
+                        Color(0x0000_0012)
+                    }
                 } else {
-                    current_theme().btn
+                    t.btn
                 }
             })
         })
@@ -6245,28 +7301,6 @@ fn sidebar_nav_item_with_badge(
         .ease_bezier(0.23, 1.0, 0.32, 1.0)
         .selected(active)
         .on_press(on_press)
-        .child(when(
-            move || active() && has_pill_shader,
-            move || {
-                let s = pill_shader().unwrap();
-                shader()
-                    .source(s)
-                    .uniform("style", move || {
-                        let d = dark();
-                        [9.0, if d { 1.0 } else { 0.0 }, if d { 0.36 } else { 0.56 }, 1.0]
-                    })
-                    .uniform("tint", move || {
-                        let c = current_theme().pill_active;
-                        [c[0], c[1], c[2], 1.0]
-                    })
-                    .on_error(|e: &ShaderErrorEvent| {
-                        eprintln!("SHADER_ERR(nav_pill): {}", e.message)
-                    })
-                    .absolute()
-                    .inset(px(0.0))
-                    .pointer_events(PointerEvents::None)
-            },
-        ))
         .child(
             view()
                 .flex_row()
@@ -6301,14 +7335,7 @@ fn sidebar_nav_item_with_badge(
                     .flex_shrink(0.0)
                     .items_center()
                     .justify_center()
-                    .bg(move || {
-                        let t = current_theme();
-                        if active() {
-                            t.accent_soft
-                        } else {
-                            t.btn
-                        }
-                    })
+                    .bg(move || current_theme().btn)
                     .child(
                         text(move || badge_fn().unwrap_or_default())
                             .font_family(UI_FONT)
@@ -6316,14 +7343,7 @@ fn sidebar_nav_item_with_badge(
                             .line_height(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .tabular_nums()
-                            .text_color(move || {
-                                let t = current_theme();
-                                if active() {
-                                    t.accent
-                                } else {
-                                    t.ink_muted
-                                }
-                            }),
+                            .text_color(move || current_theme().ink_secondary),
                     )
             },
         ))
@@ -6415,7 +7435,7 @@ fn switch_row(
                         .bg(move || {
                             let t = current_theme();
                             if checked.get() {
-                                t.accent
+                                t.ok
                             } else {
                                 t.well_hover
                             }

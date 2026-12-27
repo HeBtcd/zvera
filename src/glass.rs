@@ -75,10 +75,16 @@ struct Uniforms {
     mode: vec4f,
 }
 
-fn soft_orb(uv: vec2f, center: vec2f, radius: f32) -> f32 {
-    let aspect = nsh.size.x / max(nsh.size.y, 1.0);
-    let d = vec2f((uv.x - center.x) * aspect, uv.y - center.y) / max(radius, 0.05);
-    return exp(-dot(d, d) * 1.4);
+fn ribbon_glow(p: vec2f, amp: f32, freq: f32, phase: f32, y_off: f32, width: f32) -> f32 {
+    let curve = y_off + amp * sin(p.x * freq + phase);
+    let d = abs(p.y - curve);
+    return exp(-(d * d) / max(width * width, 1e-4));
+}
+
+fn ridge_line(p: vec2f, amp: f32, freq: f32, phase: f32, y_off: f32, width: f32) -> f32 {
+    let curve = y_off + amp * sin(p.x * freq + phase);
+    let d = abs(p.y - curve);
+    return smoothstep(width * 2.2, width * 0.25, d);
 }
 
 fn rect_mask(uv: vec2f, x0: f32, x1: f32, y0: f32, y1: f32) -> f32 {
@@ -90,34 +96,46 @@ fn rect_mask(uv: vec2f, x0: f32, x1: f32, y0: f32, y1: f32) -> f32 {
 
 fn shade(uv: vec2f) -> vec4f {
     let is_dark = uniforms.mode.x > 0.5;
+    let aspect = nsh.size.x / max(nsh.size.y, 1.0);
+    let p0 = vec2f((uv.x - 0.5) * aspect, uv.y - 0.5);
+    let c = cos(-0.28);
+    let s = sin(-0.28);
+    let p = vec2f(c * p0.x - s * p0.y, s * p0.x + c * p0.y);
+
+    let r1 = ribbon_glow(p, 0.34, 1.15, 0.4, -0.18, 0.19);
+    let r2 = ribbon_glow(p, 0.30, 1.25, 1.5, 0.22, 0.21);
+    let r3 = ribbon_glow(p, 0.24, 1.45, -0.7, 0.04, 0.16);
+    let l1 = ridge_line(p, 0.34, 1.15, 0.4, -0.18, 0.012);
+    let l2 = ridge_line(p, 0.30, 1.25, 1.5, 0.22, 0.014);
+    let l3 = ridge_line(p, 0.24, 1.45, -0.7, 0.04, 0.010);
+
     var col: vec3f;
     if (is_dark) {
-        col = mix(vec3f(0.05, 0.07, 0.13), vec3f(0.08, 0.10, 0.18), uv.y);
-        col = col + vec3f(0.16, 0.42, 0.90) * soft_orb(uv, vec2f(0.18, 0.24), 0.52) * 0.92;
-        col = col + vec3f(0.56, 0.26, 0.88) * soft_orb(uv, vec2f(0.82, 0.28), 0.50) * 0.82;
-        col = col + vec3f(0.10, 0.68, 0.72) * soft_orb(uv, vec2f(0.52, 0.86), 0.48) * 0.62;
-        col = col + vec3f(0.95, 0.48, 0.28) * soft_orb(uv, vec2f(0.86, 0.82), 0.38) * 0.46;
+        col = mix(vec3f(0.020, 0.027, 0.048), vec3f(0.032, 0.042, 0.072), uv.y);
+        col = col + vec3f(0.24, 0.30, 0.44) * r1 * 0.48;
+        col = col + vec3f(0.18, 0.26, 0.46) * r2 * 0.44;
+        col = col + vec3f(0.32, 0.36, 0.46) * r3 * 0.26;
+        col = col + vec3f(0.76, 0.84, 0.96) * l1 * 0.34;
+        col = col + vec3f(0.56, 0.72, 0.95) * l2 * 0.26;
+        col = col + vec3f(0.84, 0.88, 0.96) * l3 * 0.20;
+        let center_dim = 1.0 - 0.35 * exp(-dot(p0 * vec2f(0.8, 1.4), p0 * vec2f(0.8, 1.4)) * 2.2);
+        col = col * center_dim;
     } else {
-        col = mix(vec3f(0.90, 0.93, 0.98), vec3f(0.82, 0.87, 0.95), uv.y);
-        col = mix(col, vec3f(0.38, 0.68, 0.99), soft_orb(uv, vec2f(0.18, 0.24), 0.54) * 0.76);
-        col = mix(col, vec3f(0.72, 0.54, 0.98), soft_orb(uv, vec2f(0.82, 0.26), 0.50) * 0.68);
-        col = mix(col, vec3f(0.99, 0.68, 0.50), soft_orb(uv, vec2f(0.78, 0.84), 0.46) * 0.62);
-        col = mix(col, vec3f(0.42, 0.82, 0.78), soft_orb(uv, vec2f(0.22, 0.84), 0.46) * 0.56);
+        col = mix(vec3f(0.925, 0.935, 0.958), vec3f(0.875, 0.892, 0.928), uv.y);
+        col = mix(col, vec3f(0.74, 0.80, 0.90), r1 * 0.55);
+        col = mix(col, vec3f(0.78, 0.84, 0.94), r2 * 0.48);
+        col = mix(col, vec3f(0.98, 0.985, 1.0), l1 * 0.55 + l3 * 0.38);
+        col = mix(col, vec3f(0.60, 0.70, 0.86), l2 * 0.32);
     }
 
-    let ink = select(vec3f(0.15, 0.18, 0.26), vec3f(0.88, 0.92, 1.0), is_dark);
-    let line_alpha = select(0.12, 0.14, is_dark);
-    let lines = rect_mask(uv, 0.08, 0.44, 0.17, 0.215)
-        + rect_mask(uv, 0.08, 0.62, 0.31, 0.345)
-        + rect_mask(uv, 0.08, 0.56, 0.43, 0.465)
-        + rect_mask(uv, 0.08, 0.66, 0.55, 0.585)
-        + rect_mask(uv, 0.08, 0.48, 0.67, 0.705)
-        + rect_mask(uv, 0.08, 0.59, 0.79, 0.825);
+    let ink = select(vec3f(0.18, 0.21, 0.28), vec3f(0.86, 0.90, 0.96), is_dark);
+    let line_alpha = select(0.08, 0.09, is_dark);
+    let lines = rect_mask(uv, 0.08, 0.42, 0.20, 0.235)
+        + rect_mask(uv, 0.08, 0.60, 0.36, 0.395)
+        + rect_mask(uv, 0.08, 0.54, 0.52, 0.555)
+        + rect_mask(uv, 0.08, 0.64, 0.68, 0.715)
+        + rect_mask(uv, 0.08, 0.46, 0.82, 0.855);
     col = mix(col, ink, clamp(lines, 0.0, 1.0) * line_alpha);
-
-    let hi = rect_mask(uv, 0.28, 0.69, 0.41, 0.485);
-    let hi_col = select(vec3f(0.20, 0.56, 0.99), vec3f(0.32, 0.64, 1.0), is_dark);
-    col = mix(col, hi_col, hi * 0.24);
 
     return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
 }
@@ -408,7 +426,7 @@ pub fn icon_server(color: &str) -> ImageSrc {
 
 pub fn icon_tray_badge() -> ImageSrc {
     ImageSrc::svg_markup(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><defs><linearGradient id="qt_tray" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3B9BFF"/><stop offset="100%" stop-color="#1D5EFF"/></linearGradient></defs><rect x="1" y="1" width="30" height="30" rx="9" fill="url(#qt_tray)" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="1.2"/><path d="M7.5 11.2h10.5M12.75 7.4v3.8M10.2 11.2c.6 3.5 2.8 6.1 6.2 7.8M15.4 11.2c-.7 3.2-2.7 5.7-5.9 7.3" fill="none" stroke="#ffffff" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M17.1 24.4 20.6 15.2l3.5 9.2M18.3 21.6h4.6" fill="none" stroke="#ffffff" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none"><path d="M326.53 16.00C360.19 16.00 399.80 16.00 428.96 27.78C454.11 37.94 474.06 57.89 484.22 83.04C496.00 112.20 496.00 151.81 496.00 185.47V326.53C496.00 360.19 496.00 399.80 484.22 428.96C474.06 454.11 454.11 474.06 428.96 484.22C399.80 496.00 360.19 496.00 326.53 496.00H185.47C151.81 496.00 112.20 496.00 83.04 484.22C57.89 474.06 37.94 454.11 27.78 428.96C16.00 399.80 16.00 360.19 16.00 326.53V185.47C16.00 151.81 16.00 112.20 27.78 83.04C37.94 57.89 57.89 37.94 83.04 27.78C112.20 16.00 151.81 16.00 185.47 16.00Z" fill="#0E1320"/><path d="M92.0 137.0 C135.6 161.3 145.2 171.3 205.8 140.9 C217.0 135.3 273.0 106.8 288.6 144.5 C312.2 201.8 188.0 289.1 147.8 290.8" stroke="#FFFFFF" stroke-width="35.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M203.8 233.7 C218.7 242.8 234.4 254.8 250.8 267.2" stroke="#0E1320" stroke-width="56.0" stroke-linecap="round"/><path d="M147.8 290.8 C115.7 292.2 99.6 241.1 136.1 222.1 C196.5 190.6 273.6 314.7 366.3 328.5 C410.4 335.1 431.3 312.1 412.1 261.7 C403.3 238.4 375.9 182.6 341.7 196.7" stroke="#FFFFFF" stroke-width="35.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M296.2 266.1 C289.8 283.6 283.8 302.5 277.6 320.8" stroke="#0E1320" stroke-width="56.0" stroke-linecap="round"/><path d="M341.7 196.7 C298.1 214.7 283.7 331.7 249.7 385.8" stroke="#FFFFFF" stroke-width="35.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M326.48 18.00C359.99 18.00 399.41 18.00 428.21 29.64C452.86 39.59 472.41 59.14 482.36 83.79C494.00 112.59 494.00 152.01 494.00 185.52V326.48C494.00 359.99 494.00 399.41 482.36 428.21C472.41 452.86 452.86 472.41 428.21 482.36C399.41 494.00 359.99 494.00 326.48 494.00H185.52C152.01 494.00 112.59 494.00 83.79 482.36C59.14 472.41 39.59 452.86 29.64 428.21C18.00 399.41 18.00 359.99 18.00 326.48V185.52C18.00 152.01 18.00 112.59 29.64 83.79C39.59 59.14 59.14 39.59 83.79 29.64C112.59 18.00 152.01 18.00 185.52 18.00Z" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="5" fill="none"/></svg>"##,
     )
 }
 
@@ -426,7 +444,7 @@ pub fn icon_wrench(color: &str) -> ImageSrc {
 
 pub fn icon_brand_mark() -> ImageSrc {
     ImageSrc::svg_markup(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><defs><linearGradient id="qt" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3B9BFF"/><stop offset="100%" stop-color="#1D5EFF"/></linearGradient></defs><rect width="28" height="28" rx="8" fill="url(#qt)"/><path d="M7.5 10h9M12 7.5v2.5M9.5 10c.5 3.1 2.5 5.4 5.5 6.8M14.5 10c-.6 2.8-2.4 5-5.3 6.5" fill="none" stroke="#ffffff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M14.5 20.5 17.7 13l3.1 7.5M15.6 18.2h4" fill="none" stroke="#ffffff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none"><path d="M326.53 16.00C360.19 16.00 399.80 16.00 428.96 27.78C454.11 37.94 474.06 57.89 484.22 83.04C496.00 112.20 496.00 151.81 496.00 185.47V326.53C496.00 360.19 496.00 399.80 484.22 428.96C474.06 454.11 454.11 474.06 428.96 484.22C399.80 496.00 360.19 496.00 326.53 496.00H185.47C151.81 496.00 112.20 496.00 83.04 484.22C57.89 474.06 37.94 454.11 27.78 428.96C16.00 399.80 16.00 360.19 16.00 326.53V185.47C16.00 151.81 16.00 112.20 27.78 83.04C37.94 57.89 57.89 37.94 83.04 27.78C112.20 16.00 151.81 16.00 185.47 16.00Z" fill="#0E1320"/><path d="M92.0 137.0 C135.6 161.3 145.2 171.3 205.8 140.9 C217.0 135.3 273.0 106.8 288.6 144.5 C312.2 201.8 188.0 289.1 147.8 290.8" stroke="#FFFFFF" stroke-width="44.0" stroke-linecap="round" stroke-linejoin="round"/><path d="M203.8 233.7 C218.7 242.8 234.4 254.8 250.8 267.2" stroke="#0E1320" stroke-width="66.0" stroke-linecap="round"/><path d="M147.8 290.8 C115.7 292.2 99.6 241.1 136.1 222.1 C196.5 190.6 273.6 314.7 366.3 328.5 C410.4 335.1 431.3 312.1 412.1 261.7 C403.3 238.4 375.9 182.6 341.7 196.7" stroke="#FFFFFF" stroke-width="44.0" stroke-linecap="round" stroke-linejoin="round"/><path d="M296.2 266.1 C289.8 283.6 283.8 302.5 277.6 320.8" stroke="#0E1320" stroke-width="66.0" stroke-linecap="round"/><path d="M341.7 196.7 C298.1 214.7 283.7 331.7 249.7 385.8" stroke="#FFFFFF" stroke-width="44.0" stroke-linecap="round" stroke-linejoin="round"/><path d="M326.48 18.00C359.99 18.00 399.41 18.00 428.21 29.64C452.86 39.59 472.41 59.14 482.36 83.79C494.00 112.59 494.00 152.01 494.00 185.52V326.48C494.00 359.99 494.00 399.41 482.36 428.21C472.41 452.86 452.86 472.41 428.21 482.36C399.41 494.00 359.99 494.00 326.48 494.00H185.52C152.01 494.00 112.59 494.00 83.79 482.36C59.14 472.41 39.59 452.86 29.64 428.21C18.00 399.41 18.00 359.99 18.00 326.48V185.52C18.00 152.01 18.00 112.59 29.64 83.79C39.59 59.14 59.14 39.59 83.79 29.64C112.59 18.00 152.01 18.00 185.52 18.00Z" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="8" fill="none"/></svg>"##,
     )
 }
 
