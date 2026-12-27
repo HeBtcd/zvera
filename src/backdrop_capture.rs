@@ -106,6 +106,7 @@ impl MonitorBackdrop {
         (
             (self.bounds.left - card_bounds.left) as f32,
             (self.bounds.top - card_bounds.top) as f32,)}}
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewBackdrop {
     LightArticle,
@@ -346,29 +347,7 @@ pub fn synthetic_split_monitor(stage_w: u32, stage_h: u32) -> MonitorBackdrop {
         bounds: Bounds { left: 0, top: 0, right: uw as i32, bottom: uh as i32 },
         logical_width: uw as f32,
         logical_height: uh as f32,}}
-pub fn synthetic_backdrop_pair(
-    kind: PreviewBackdrop, stage_w: u32, stage_h: u32, crop_x: u32, crop_y: u32, crop_w: u32, crop_h: u32,
-) -> (CapturedBackdrop, CapturedBackdrop) {
-    let (w, h) = (stage_w.max(1) as usize, stage_h.max(1) as usize);
-    let rgba = render_synthetic_rgba(kind, w, h);
-    let cx = (crop_x as usize).min(w.saturating_sub(1));
-    let cy = (crop_y as usize).min(h.saturating_sub(1));
-    let cw = (crop_w as usize).min(w - cx).max(1);
-    let ch = (crop_h as usize).min(h - cy).max(1);
-    let mut crop = vec![0u8; cw * ch * 4];
-    for row in 0..ch {
-        let s = ((cy + row) * w + cx) * 4;
-        crop[row * cw * 4..(row + 1) * cw * 4].copy_from_slice(&rgba[s..s + cw * 4]);}
-    let sl = measure_levels(&rgba, stage_w, stage_h);
-    let cl = measure_levels(&crop, cw as u32, ch as u32);
-    (
-        CapturedBackdrop {
-            id: NEXT_BACKDROP_ID.fetch_add(1, Ordering::Relaxed), image: ImageSrc::rgba(stage_w, stage_h, rgba), levels: sl, logical_width: stage_w as f32, logical_height: stage_h as f32,
-            offset_x: 0.0,
-            offset_y: 0.0,},
-        CapturedBackdrop {
-            id: NEXT_BACKDROP_ID.fetch_add(1, Ordering::Relaxed), image: ImageSrc::rgba(cw as u32, ch as u32, crop), levels: cl, logical_width: cw as f32, logical_height: ch as f32, offset_x: 0.0,
-            offset_y: 0.0,},)}
+#[cfg(test)]
 fn render_synthetic_rgba(kind: PreviewBackdrop, w: usize, h: usize) -> Vec<u8> {
     let mut rgba = vec![0u8; w * h * 4];
     let light = kind == PreviewBackdrop::LightArticle;

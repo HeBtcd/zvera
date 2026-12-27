@@ -21,12 +21,11 @@ Native Windows selection translator, WinRT OCR capture, and in-place rewriter in
 | `Alt+Shift+W` | Pinned live-region OCR lens |
 | `Esc` | Dismiss |
 
-## Build & Bench
+## Build
 
 ```powershell
 cargo build --release
 .\target\release\zvera.exe --check-config .\config.example.toml
-.\target\release\zvera.exe --bench
 ```
 
 [Config](config.example.toml) · [Allo](https://allo.joshpuckett.me/) · [ECDICT](https://github.com/skywind3000/ECDICT) · [MIT](LICENSE)

@@ -75,6 +75,7 @@ struct DictIndex {
     blocks: Box<[BlockIndex]>,
     decoded: Box<[OnceLock<Option<Arc<DictBlock>>>]>,
     data_start: usize,
+    #[cfg(test)]
     entry_count: usize,
 }
 
@@ -88,6 +89,7 @@ fn index() -> Option<&'static DictIndex> {
                 return None;
             }
             let block_count = u32::from_le_bytes(DICT_BYTES[4..8].try_into().ok()?) as usize;
+            #[cfg(test)]
             let entry_count = u32::from_le_bytes(DICT_BYTES[8..12].try_into().ok()?) as usize;
             let mut pos = 12usize;
             let mut blocks = Vec::with_capacity(block_count);
@@ -106,12 +108,14 @@ fn index() -> Option<&'static DictIndex> {
                 blocks: blocks.into_boxed_slice(),
                 decoded: decoded.into_boxed_slice(),
                 data_start: pos,
+                #[cfg(test)]
                 entry_count,
             })
         })
         .as_ref()
 }
 
+#[cfg(test)]
 pub fn entry_count() -> usize {
     index().map(|i| i.entry_count).unwrap_or(0)
 }
