@@ -57,7 +57,16 @@ pub(crate) const REWRITE_ORB_SIZE: i32 = 36;
 pub(crate) const REWRITE_ERR_W: i32 = 188;
 pub(crate) const REWRITE_PILL_H: i32 = 36;
 pub(crate) const REWRITE_PILL_SHADOW_INSET: i32 = 12;
-const UI_FONT: &str = "Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI";
+const UI_FONT: &str = "Allo Variable, Allo, Segoe UI Variable Text, Microsoft YaHei UI";
+const MONO_FONT: &str = "Cascadia Mono, Consolas, monospace";
+pub(crate) const ALLO_FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/AlloVariable.ttf");
+
+pub(crate) fn register_app_fonts() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let _ = register_font(ALLO_FONT_BYTES);
+    });
+}
 
 fn motion_ms(ms: f32) -> f32 {
     if reduce_motion() {
@@ -109,55 +118,55 @@ impl Theme {
         if is_dark {
             Self {
                 is_dark: true,
-                sidebar: Color(0x1616_18F5),
-                canvas: Color(0x1C1C_1EF5),
-                card: Color(0x2525_28F2),
-                card_border: Color(0xFFFF_FF11),
-                well: Color(0x1414_16FF),
-                well_hover: Color(0x1818_1BFF),
-                well_focus: Color(0x1111_13FF),
-                btn: Color(0xFFFF_FF0E),
-                btn_hover: Color(0xFFFF_FF18),
-                divider: Color(0xFFFF_FF0E),
-                ink: Color(0xEDED_EFFF),
-                ink_secondary: Color(0xEDED_EFA8),
-                ink_muted: Color(0xEDED_EF7A),
+                sidebar: Color(0x1414_16F5),
+                canvas: Color(0x1919_1BF5),
+                card: Color(0x2222_25F2),
+                card_border: Color(0xFFFF_FF10),
+                well: Color(0x2323_26FF),
+                well_hover: Color(0x2929_2DFF),
+                well_focus: Color(0x2E2E_33FF),
+                btn: Color(0xFFFF_FF0C),
+                btn_hover: Color(0xFFFF_FF16),
+                divider: Color(0xFFFF_FF0C),
+                ink: Color(0xEFEF_F1FF),
+                ink_secondary: Color(0xEFEF_F1A6),
+                ink_muted: Color(0xEFEF_F16E),
                 accent: Color(0x64B5_FFFF),
                 accent_soft: Color(0x64B5_FF24),
-                cta_bg: Color(0xEAEB_EEFF),
+                cta_bg: Color(0xEFEF_F1FF),
                 cta_hover: Color(0xFFFF_FFFF),
                 cta_ink: Color(0x1414_16FF),
-                surface_selected: Color(0xFFFF_FF16),
-                surface_selected_border: Color(0xFFFF_FF1E),
+                surface_selected: Color(0xFFFF_FF18),
+                surface_selected_border: Color(0xFFFF_FF20),
                 ok: Color(0x30C8_58FF),
                 ok_soft: Color(0x30C8_5820),
                 warn: Color(0xFBBF_24FF),
                 warn_soft: Color(0xFBBF_2422),
                 err: Color(0xFF45_3AFF),
                 err_soft: Color(0xFF45_3A22),
-                pill_track: Color(0xFFFF_FF0B),
+                pill_track: Color(0xFFFF_FF0A),
                 white: Color(0xFFFF_FFFF),
-                ink_hex: "#EDEDEF",
-                ink_muted_hex: "#9A9AA0",
+                ink_hex: "#EFEFF1",
+                ink_muted_hex: "#96969C",
                 ok_hex: "#30C858",
                 err_hex: "#FF453A",
             }
         } else {
             Self {
                 is_dark: false,
-                sidebar: Color(0xF4F4_F6F5),
+                sidebar: Color(0xF3F3_F5F5),
                 canvas: Color(0xFAFA_FBF8),
                 card: Color(0xFFFF_FFFF),
-                card_border: Color(0x0000_000D),
-                well: Color(0xF2F2_F4FF),
-                well_hover: Color(0xEBEB_EEFF),
+                card_border: Color(0x0000_000C),
+                well: Color(0xEFEF_F2FF),
+                well_hover: Color(0xE8E8_ECFF),
                 well_focus: Color(0xFFFF_FFFF),
-                btn: Color(0x0000_0009),
-                btn_hover: Color(0x0000_0012),
-                divider: Color(0x0000_000E),
+                btn: Color(0x0000_0008),
+                btn_hover: Color(0x0000_0010),
+                divider: Color(0x0000_000C),
                 ink: Color(0x1818_1BFF),
-                ink_secondary: Color(0x1818_1BA6),
-                ink_muted: Color(0x1818_1B72),
+                ink_secondary: Color(0x1818_1B9E),
+                ink_muted: Color(0x1818_1B68),
                 accent: Color(0x007A_FFFF),
                 accent_soft: Color(0x007A_FF1A),
                 cta_bg: Color(0x1818_1BFF),
@@ -661,13 +670,13 @@ impl DraftState {
             .get_untracked()
             .trim()
             .parse::<i32>()
-            .map_err(|_| "浮层最大宽度必须是整数".to_string())?;
+            .map_err(|_| "Width must be an integer".to_string())?;
         cfg.max_height = self
             .max_height
             .get_untracked()
             .trim()
             .parse::<i32>()
-            .map_err(|_| "浮层最大高度必须是整数".to_string())?;
+            .map_err(|_| "Height must be an integer".to_string())?;
         cfg.validate()?;
         Ok(cfg)
     }
@@ -882,6 +891,7 @@ pub(crate) struct SettingsViewBindings {
 #[component]
 pub fn App() -> impl IntoElement {
     desktop::set_quit_mode(QuitMode::Explicit);
+    register_app_fonts();
 
     let cfg_path =
         ensure_default_config().unwrap_or_else(|_| std::path::PathBuf::from("config.toml"));
@@ -1067,7 +1077,7 @@ pub fn App() -> impl IntoElement {
                     }
                 })
                 .menu([
-                    MenuItem::new("打开设置").on_select(move || {
+                    MenuItem::new("Settings").on_select(move || {
                         if !settings_open.get_untracked() {
                             draft_menu.apply_config(&live_cfg.get_untracked());
                             footer_status.set(String::new());
@@ -1078,10 +1088,10 @@ pub fn App() -> impl IntoElement {
                             w.focus();
                         }
                     }),
-                    MenuItem::new("截图取词").on_select(move || {
+                    MenuItem::new("Capture").on_select(move || {
                         let _ = tx_ocr.send(UiEvent::OpenOcrOverlay);
                     }),
-                    MenuItem::new("生词本").on_select(move || {
+                    MenuItem::new("Words").on_select(move || {
                         vocab_entries.set(load_vocab(&vpath_open));
                         onboarding_active.set(false);
                         settings_tab.set(SettingsTab::Vocab);
@@ -1095,7 +1105,7 @@ pub fn App() -> impl IntoElement {
                             w.focus();
                         }
                     }),
-                    MenuItem::new("划词自动翻译")
+                    MenuItem::new("Auto-translate")
                         .checked(drag_on)
                         .on_select(move || {
                             let mut next = live_cfg.get_untracked();
@@ -1108,7 +1118,7 @@ pub fn App() -> impl IntoElement {
                             live_cfg.set(next);
                         }),
                     MenuItem::separator(),
-                    MenuItem::new("退出").on_select(desktop::quit),
+                    MenuItem::new("Quit").on_select(desktop::quit),
                 ]);
             desktop::set_tray(Some(tray));
         });
@@ -1217,7 +1227,7 @@ pub fn App() -> impl IntoElement {
                                         hotkey_status.set(q);
                                     } else {
                                         hotkey_err.set(true);
-                                        hotkey_status.set(format!("{} 被占用", failed.join(", ")));
+                                        hotkey_status.set(format!("{} in use", failed.join(", ")));
                                     }
                                 });
                             }
@@ -1256,7 +1266,7 @@ pub fn App() -> impl IntoElement {
                             let my_gen = gen_ref.fetch_add(1, Ordering::AcqRel) + 1;
                             let mode = forced_mode.unwrap_or_else(|| classify_query(&fact.text));
                             let badge = if mode == TranslateMode::Deep {
-                                Some("深度")
+                                Some("Deep")
                             } else {
                                 None
                             };
@@ -1312,7 +1322,7 @@ pub fn App() -> impl IntoElement {
                                 if gen_ref.load(Ordering::Acquire) == my_gen {
                                     let _ = tx.send(UiEvent::RewriteResult {
                                         gen: my_gen,
-                                        result: Err("未检测到可改写文本".to_string()),
+                                        result: Err("No selection".to_string()),
                                     });
                                 }
                                 return;
@@ -1321,7 +1331,7 @@ pub fn App() -> impl IntoElement {
                                 if gen_ref.load(Ordering::Acquire) == my_gen {
                                     let _ = tx.send(UiEvent::RewriteResult {
                                         gen: my_gen,
-                                        result: Err("未检测到可改写文本".to_string()),
+                                        result: Err("No selection".to_string()),
                                     });
                                 }
                                 return;
@@ -1367,7 +1377,7 @@ pub fn App() -> impl IntoElement {
                             if !finished.into_inner() || trimmed.is_empty() {
                                 let _ = tx.send(UiEvent::RewriteResult {
                                     gen: my_gen,
-                                    result: Err("改写结果为空".to_string()),
+                                    result: Err("Empty result".to_string()),
                                 });
                                 return;
                             }
@@ -1526,7 +1536,7 @@ pub fn App() -> impl IntoElement {
                                         let _ = tx.send(UiEvent::ShowOcrError {
                                             gen: my_gen,
                                             anchor: (anchor_px.x, anchor_px.y),
-                                            message: "未识别到文字".to_string(),
+                                            message: "No text found".to_string(),
                                         });
                                         return;
                                     }
@@ -1737,7 +1747,7 @@ pub fn App() -> impl IntoElement {
                         popup.card_bounds.set(Some(placed));
                         popup.mode.set(TranslateMode::Standard);
                         popup.source_badge.set(Some("OCR"));
-                        popup.source.set("截图取词".to_string());
+                        popup.source.set("Capture".to_string());
                         popup.context.set(String::new());
                         popup.text.set(message);
                         popup.starred.set(false);
@@ -1955,9 +1965,8 @@ pub fn App() -> impl IntoElement {
                         test_busy.set(false);
                         match res {
                             Ok((ms, sample)) => {
-                                let compact = single_line(&sample);
                                 footer_is_err.set(false);
-                                footer_status.set(format!("{ms} ms · {compact}"));
+                                footer_status.set(format!("{ms}\u{00A0}ms"));
                             }
                             Err(err) => {
                                 footer_is_err.set(true);
@@ -1972,7 +1981,7 @@ pub fn App() -> impl IntoElement {
                         match res {
                             Ok(list) => {
                                 if list.is_empty() {
-                                    ollama_status.set("未发现本地模型".to_string());
+                                    ollama_status.set("No local models".to_string());
                                 } else {
                                     ollama_status.set(String::new());
                                 }
@@ -2024,7 +2033,7 @@ pub fn App() -> impl IntoElement {
 
         desktop::window()
             .id("settings")
-            .title("QuickTranslate 设置")
+            .title("QuickTranslate")
             .default_size(size(px(680.0), px(572.0)))
             .attributes(attrs)
             .open(settings_open)
@@ -2099,7 +2108,7 @@ pub fn App() -> impl IntoElement {
                             let my_gen = test_gen.fetch_add(1, Ordering::AcqRel) + 1;
                             test_busy.set(true);
                             footer_is_err.set(false);
-                            footer_status.set("测试中…".to_string());
+                            footer_status.set("Testing…".to_string());
                             let tx_i = tx.clone();
                             thread::spawn(move || {
                                 let _ = tx_i.send(UiEvent::TestResult {
@@ -2123,7 +2132,7 @@ pub fn App() -> impl IntoElement {
                         let ep = draft.endpoint.get_untracked();
                         let next_gen = ogen.fetch_add(1, Ordering::AcqRel) + 1;
                         let tx_i = tx.clone();
-                        ollama_status.set("扫描中…".to_string());
+                        ollama_status.set("Scanning…".to_string());
                         thread::spawn(move || {
                             let _ = tx_i.send(UiEvent::OllamaModels {
                                 gen: next_gen,
@@ -2324,7 +2333,7 @@ pub fn App() -> impl IntoElement {
                         Ok(mut next) => {
                             if next.needs_setup() {
                                 footer_is_err.set(true);
-                                footer_status.set("请填写 API Key 或切换本地离线".to_string());
+                                footer_status.set("API key required".to_string());
                                 return;
                             }
                             next.onboarding_done = true;
@@ -2625,7 +2634,7 @@ pub fn App() -> impl IntoElement {
                                         .shadow(shadow_pill_light())
                                         .dark(|s| s.shadow(shadow_pill_dark()))
                                         .accessible(true)
-                                        .label("拖动框选文字区域，按 Esc 取消")
+                                        .label("Drag to capture, Esc to cancel")
                                         .child(
                                             svg(|| icon_camera("#FFFFFF"))
                                                 .size(px(14.0))
@@ -3128,7 +3137,7 @@ pub(crate) fn render_rewrite_pill(
                         }
                     })
                     .accessible(true)
-                    .label("正在改写")
+                    .label("Rewriting")
                     .accessibility_live_region(|| LiveRegion::Polite)
                     .animate_pulse()
             },
@@ -3142,7 +3151,7 @@ pub(crate) fn render_rewrite_pill(
                 .size(px(15.0))
                 .flex_shrink(0.0)
                 .accessible(true)
-                .label("已原地改写")
+                .label("Rewritten")
                 .accessibility_live_region(|| LiveRegion::Polite)
             },
         ))
@@ -3212,7 +3221,7 @@ pub(crate) fn render_bubble_pill(
         .transition_transform()
         .duration(move || motion_ms(140.0))
         .ease_bezier(0.23, 1.0, 0.32, 1.0)
-        .accessibility_label("翻译所选文本")
+        .accessibility_label("Translate selection")
         .on_press(on_press)
         .child(when(
             move || has_pill_shader,
@@ -3283,78 +3292,57 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
         .collect();
 
     let sidebar = view()
-        .w(px(178.0))
+        .w(px(156.0))
         .flex_shrink(0.0)
         .bg(move || current_theme().sidebar)
         .border_r_1()
         .border_color(move || current_theme().divider)
         .child(
             view()
-                .h(px(62.0))
+                .h(px(60.0))
                 .px(px(16.0))
                 .flex_row()
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(9.0))
                 .window_drag(true)
-                .child(svg(icon_tray_badge()).size(px(26.0)).flex_shrink(0.0))
+                .child(svg(icon_tray_badge()).size(px(24.0)).flex_shrink(0.0))
                 .child(
                     view()
                         .min_w(px(0.0))
-                        .gap(px(2.0))
+                        .gap(px(1.0))
                         .child(
                             text("QuickTranslate")
                                 .font_family(UI_FONT)
-                                .text_size(px(14.0))
-                                .line_height(px(18.0))
-                                .letter_spacing(px(-0.28))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(13.0))
+                                .line_height(px(17.0))
+                                .letter_spacing(px(-0.22))
+                                .font_weight(FontWeight(600))
+                                .font_variation_settings("'opsz' 14, 'ROND' 28")
+                                .font_feature_settings("'calt'")
                                 .text_color(move || current_theme().ink),
                         )
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(5.0))
-                                .child(
-                                    view()
-                                        .size(px(5.0))
-                                        .rounded_full()
-                                        .flex_shrink(0.0)
-                                        .bg(move || {
-                                            let t = current_theme();
-                                            if hotkey_err.get() {
-                                                t.err
-                                            } else {
-                                                t.ok
-                                            }
-                                        }),
-                                )
-                                .child(
-                                    text(move || hotkey_status.get())
-                                        .font_family(UI_FONT)
-                                        .text_size(px(11.0))
-                                        .line_height(px(14.0))
-                                        .tabular_nums()
-                                        .truncate()
-                                        .text_color(move || {
-                                            let t = current_theme();
-                                            if hotkey_err.get() {
-                                                t.err
-                                            } else {
-                                                t.ink_muted
-                                            }
-                                        }),
-                                ),
-                        ),
+                        .child(when(
+                            move || hotkey_err.get(),
+                            move || {
+                                text(move || hotkey_status.get())
+                                    .font_family(UI_FONT)
+                                    .text_size(px(11.0))
+                                    .line_height(px(14.0))
+                                    .font_variation_settings("'opsz' 11, 'ROND' 32")
+                                    .font_feature_settings("'ss02', 'tnum'")
+                                    .truncate()
+                                    .text_color(move || current_theme().err)
+                            },
+                        )),
                 ),
         )
         .child(
             view()
                 .px(px(10.0))
-                .pt(px(4.0))
-                .gap(px(3.0))
+                .pt(px(2.0))
+                .gap(px(2.0))
                 .child(sidebar_nav_item(
-                    "常规",
+                    "General",
                     move || tab_sig.get() == SettingsTab::General,
                     move || {
                         let t = current_theme();
@@ -3364,7 +3352,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                     move || tab_sig.set(SettingsTab::General),
                 ))
                 .child(sidebar_nav_item(
-                    "翻译服务",
+                    "Engine",
                     move || tab_sig.get() == SettingsTab::Service,
                     move || {
                         let t = current_theme();
@@ -3374,7 +3362,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                     move || tab_sig.set(SettingsTab::Service),
                 ))
                 .child(sidebar_nav_item_with_badge(
-                    "生词本",
+                    "Words",
                     move || tab_sig.get() == SettingsTab::Vocab,
                     move || {
                         let t = current_theme();
@@ -3392,7 +3380,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                     move || tab_sig.set(SettingsTab::Vocab),
                 ))
                 .child(sidebar_nav_item(
-                    "高级",
+                    "Advanced",
                     move || tab_sig.get() == SettingsTab::Advanced,
                     move || {
                         let t = current_theme();
@@ -3404,7 +3392,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
         );
 
     let pane_header = view()
-        .h(px(52.0))
+        .h(px(56.0))
         .pl(px(24.0))
         .pr(move || px(desktop::title_bar().right.0.max(138.0)))
         .flex_row()
@@ -3412,16 +3400,18 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
         .window_drag(true)
         .child(
             text(move || match tab_sig.get() {
-                SettingsTab::General => "常规",
-                SettingsTab::Service => "翻译服务",
-                SettingsTab::Vocab => "生词本",
-                SettingsTab::Advanced => "高级",
+                SettingsTab::General => "General",
+                SettingsTab::Service => "Engine",
+                SettingsTab::Vocab => "Words",
+                SettingsTab::Advanced => "Advanced",
             })
             .font_family(UI_FONT)
             .text_size(px(20.0))
             .line_height(px(26.0))
-            .letter_spacing(px(-0.4))
-            .font_weight(FontWeight::SEMIBOLD)
+            .letter_spacing(px(-0.45))
+            .font_weight(FontWeight(600))
+            .font_variation_settings("'opsz' 24, 'ROND' 20")
+            .font_feature_settings("'calt'")
             .text_color(move || current_theme().ink),
         );
 
@@ -3454,44 +3444,46 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                         let d = draft_general.clone();
                         let on_login = login_general.clone();
                         view()
-                            .gap(px(14.0))
+                            .gap(px(24.0))
                             .child(live_glass_preview())
                             .child(
-                                grouped_card()
+                                view()
+                                    .gap(px(2.0))
                                     .child(hotkey_row(
-                                        "快速翻译",
+                                        "Translate",
                                         HotkeyField::Quick,
                                         d.hotkey,
                                         d.recording_hotkey,
                                     ))
                                     .child(hotkey_row(
-                                        "截图取词",
+                                        "Capture",
                                         HotkeyField::Ocr,
                                         d.ocr_hotkey,
                                         d.recording_hotkey,
                                     ))
                                     .child(hotkey_row(
-                                        "深度精译",
+                                        "Deep",
                                         HotkeyField::Deep,
                                         d.deep_hotkey,
                                         d.recording_hotkey,
                                     ))
                                     .child(hotkey_row(
-                                        "原地改写",
+                                        "Rewrite",
                                         HotkeyField::Rewrite,
                                         d.rewrite_hotkey,
                                         d.recording_hotkey,
                                     )),
                             )
                             .child(
-                                grouped_card()
-                                    .child(switch_row("划词弹出气泡", d.drag_bubble, move |next| {
+                                view()
+                                    .gap(px(2.0))
+                                    .child(switch_row("Selection bubble", d.drag_bubble, move |next| {
                                         d.drag_bubble.set(next);
                                     }))
-                                    .child(switch_row("划词自动翻译", d.drag_select, move |next| {
+                                    .child(switch_row("Auto-translate", d.drag_select, move |next| {
                                         d.drag_select.set(next);
                                     }))
-                                    .child(switch_row("开机自启", launch_login, move |next| {
+                                    .child(switch_row("Launch at login", launch_login, move |next| {
                                         on_login(next);
                                     })),
                             )
@@ -3532,17 +3524,16 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                             let sp_cb = stop_s.clone();
 
                             view()
-                                .gap(px(14.0))
+                                .gap(px(20.0))
                                 .child(
-                                    grouped_card()
+                                    view()
+                                        .gap(px(8.0))
                                         .child(
                                             view()
-                                                .px(px(14.0))
-                                                .py(px(8.0))
                                                 .flex_row()
                                                 .items_center()
                                                 .gap(px(10.0))
-                                                .child(row_label("云端服务"))
+                                                .child(row_label("Cloud"))
                                                 .child(
                                                     view()
                                                         .flex_1()
@@ -3565,12 +3556,10 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                         )
                                         .child(
                                             view()
-                                                .px(px(14.0))
-                                                .py(px(8.0))
                                                 .flex_row()
                                                 .items_center()
                                                 .gap(px(10.0))
-                                                .child(row_label("本地部署"))
+                                                .child(row_label("Local"))
                                                 .child(
                                                     view()
                                                         .flex_1()
@@ -3603,21 +3592,15 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                     sp_cb,
                                 ))
                                 .child(
-                                    grouped_card()
+                                    view()
+                                        .gap(px(6.0))
                                         .child(
                                             view()
-                                                .px(px(14.0))
-                                                .py(px(7.0))
+                                                .min_h(px(32.0))
                                                 .flex_row()
                                                 .items_center()
                                                 .justify_between()
-                                                .child(
-                                                    text("接口协议")
-                                                        .font_family(UI_FONT)
-                                                        .text_size(px(13.0))
-                                                        .line_height(px(18.0))
-                                                        .text_color(move || current_theme().ink),
-                                                )
+                                                .child(row_label("API"))
                                                 .child(
                                                     view()
                                                         .h(px(28.0))
@@ -3628,7 +3611,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                         .items_center()
                                                         .gap(px(2.0))
                                                         .child(mini_segment(
-                                                            "OpenAI 兼容",
+                                                            "OpenAI",
                                                             move || {
                                                                 draft.provider.get()
                                                                     == Provider::Openai
@@ -3638,7 +3621,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                             },
                                                         ))
                                                         .child(mini_segment(
-                                                            "HTTP API",
+                                                            "HTTP",
                                                             move || {
                                                                 draft.provider.get()
                                                                     == Provider::Http
@@ -3659,10 +3642,11 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                     let on_sub_model = submit_cb(&save_openai);
                                                     let on_sub_key = submit_cb(&save_openai);
                                                     view()
+                                                        .gap(px(6.0))
                                                         .child(kv_row(
-                                                            "接口地址",
+                                                            "URL",
                                                             well_single_input(
-                                                                "接口地址",
+                                                                "URL",
                                                                 "https://api.deepseek.com/v1/chat/completions",
                                                                 draft.endpoint,
                                                                 on_sub_ep,
@@ -3670,15 +3654,13 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                         ))
                                                         .child(
                                                             view()
-                                                                .px(px(14.0))
-                                                                .py(px(6.0))
                                                                 .gap(px(6.0))
                                                                 .child(
                                                                     view()
                                                                         .flex_row()
                                                                         .items_center()
                                                                         .gap(px(10.0))
-                                                                        .child(row_label("模型名称"))
+                                                                        .child(row_label("Model"))
                                                                         .child(
                                                                             view()
                                                                                 .flex_1()
@@ -3688,8 +3670,8 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                                                 .child(
                                                                                     view().flex_1().child(
                                                                                         well_single_input(
-                                                                                            "模型名称",
-                                                                                            "deepseek-chat / qwen2.5-3b",
+                                                                                            "Model",
+                                                                                            "deepseek-chat",
                                                                                             draft.model,
                                                                                             on_sub_model,
                                                                                         ),
@@ -3705,13 +3687,8 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                                                     },
                                                                                     move || {
                                                                                         let s = scan_i.clone();
-                                                                                        tonal_icon_pill(
-                                                                                            "扫描",
-                                                                                            || {
-                                                                                                icon_refresh(
-                                                                                                    current_theme().ink_muted_hex,
-                                                                                                )
-                                                                                            },
+                                                                                        icon_scan_btn(
+                                                                                            "Scan models",
                                                                                             move || s(),
                                                                                         )
                                                                                     },
@@ -3729,7 +3706,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                                     },
                                                                     move || {
                                                                         view()
-                                                                            .pl(px(84.0))
+                                                                            .pl(px(74.0))
                                                                             .gap(px(6.0))
                                                                             .child(when(
                                                                                 move || !ollama_status.get().is_empty(),
@@ -3811,10 +3788,10 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                             move || {
                                                                 let on_sub = on_sub_key.clone();
                                                                 view().child(kv_row(
-                                                                    "访问密钥",
+                                                                    "Key",
                                                                     secret_input_row(
-                                                                        "访问密钥",
-                                                                        "sk-... 或 ${OPENAI_API_KEY}",
+                                                                        "Key",
+                                                                        "sk-…",
                                                                         draft.api_key,
                                                                         draft.show_key,
                                                                         on_sub,
@@ -3829,17 +3806,18 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                 let on_sub_auth = submit_cb(&save_http);
                                                 let on_sub_path = submit_cb(&save_http);
                                                 view()
+                                                    .gap(px(6.0))
                                                     .child(kv_row(
-                                                        "请求地址",
+                                                        "URL",
                                                         well_single_input(
-                                                            "请求地址",
+                                                            "URL",
                                                             "https://api-free.deepl.com/v2/translate",
                                                             draft.http_url,
                                                             on_sub_url,
                                                         ),
                                                     ))
                                                     .child(kv_row(
-                                                        "请求方式",
+                                                        "Method",
                                                         view().flex_row().child(
                                                             view()
                                                                 .h(px(28.0))
@@ -3879,26 +3857,26 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                         ),
                                                     ))
                                                     .child(kv_row(
-                                                        "认证头",
+                                                        "Auth",
                                                         well_single_input(
-                                                            "认证头",
+                                                            "Auth",
                                                             "DeepL-Auth-Key ${DEEPL_API_KEY}",
                                                             draft.http_auth,
                                                             on_sub_auth,
                                                         ),
                                                     ))
                                                     .child(kv_row(
-                                                        "请求模板",
+                                                        "Body",
                                                         well_multiline_input(
-                                                            "请求模板",
+                                                            "Body",
                                                             r#"{"text":["{{text}}"],"target_lang":"ZH"}"#,
                                                             draft.http_body,
                                                         ),
                                                     ))
                                                     .child(kv_row(
-                                                        "结果路径",
+                                                        "Path",
                                                         well_single_input(
-                                                            "结果路径",
+                                                            "Path",
                                                             "translations.0.text",
                                                             draft.http_json_path,
                                                             on_sub_path,
@@ -3940,29 +3918,31 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                             let cfg_cb = open_cfg2.clone();
 
                             view()
-                                .gap(px(14.0))
+                                .gap(px(24.0))
                                 .child(
-                                    grouped_card()
+                                    view()
+                                        .gap(px(6.0))
                                         .child(kv_row(
-                                            "网络代理",
+                                            "Proxy",
                                             well_single_input(
-                                                "网络代理",
+                                                "Proxy",
                                                 "http://127.0.0.1:7890",
                                                 d_adv2.proxy,
                                                 on_sub_proxy,
                                             ),
                                         ))
                                         .child(kv_row(
-                                            "浮窗尺寸",
+                                            "Size",
                                             view()
                                                 .flex_row()
                                                 .items_center()
                                                 .gap(px(8.0))
                                                 .child(
-                                                    text("宽")
+                                                    text("W")
                                                         .font_family(UI_FONT)
                                                         .text_size(px(12.0))
                                                         .line_height(px(16.0))
+                                                        .font_variation_settings("'opsz' 12, 'ROND' 32")
                                                         .text_color(move || {
                                                             current_theme().ink_muted
                                                         }),
@@ -3970,7 +3950,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                 .child(
                                                     view().flex_1().child(
                                                         well_single_input(
-                                                            "最大宽度",
+                                                            "Max width",
                                                             "420",
                                                             d_adv2.max_width,
                                                             on_sub_w,
@@ -3979,10 +3959,11 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                     ),
                                                 )
                                                 .child(
-                                                    text("高")
+                                                    text("H")
                                                         .font_family(UI_FONT)
                                                         .text_size(px(12.0))
                                                         .line_height(px(16.0))
+                                                        .font_variation_settings("'opsz' 12, 'ROND' 32")
                                                         .text_color(move || {
                                                             current_theme().ink_muted
                                                         }),
@@ -3990,7 +3971,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                 .child(
                                                     view().flex_1().child(
                                                         well_single_input(
-                                                            "最大高度",
+                                                            "Max height",
                                                             "380",
                                                             d_adv2.max_height,
                                                             on_sub_h,
@@ -4000,9 +3981,9 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                                 ),
                                         ))
                                         .child(kv_row(
-                                            "启动脚本",
+                                            "Launcher",
                                             well_single_input(
-                                                "本地模型启动脚本",
+                                                "Launcher",
                                                 r"C:\path\to\start-local-llm.vbs",
                                                 d_adv2.local_llm_launcher,
                                                 on_sub_launcher,
@@ -4012,10 +3993,10 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                             move || d_adv2.provider.get() == Provider::Openai,
                                             move || {
                                                 view().child(kv_row(
-                                                    "系统提示",
+                                                    "Prompt",
                                                     well_multiline_input(
-                                                        "系统提示词",
-                                                        "直接输出中文译文…",
+                                                        "Prompt",
+                                                        "Translate concisely…",
                                                         d_adv2.system_prompt,
                                                     ),
                                                 ))
@@ -4023,26 +4004,17 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                         )),
                                 )
                                 .child(
-                                    grouped_card().child(
-                                        view()
-                                            .px(px(14.0))
-                                            .py(px(10.0))
-                                            .flex_row()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                text("配置文件")
-                                                    .font_family(UI_FONT)
-                                                    .text_size(px(13.0))
-                                                    .line_height(px(18.0))
-                                                    .text_color(move || current_theme().ink),
-                                            )
-                                            .child(tonal_icon_pill(
-                                                "打开 config.toml",
-                                                || icon_external(current_theme().ink_muted_hex),
-                                                move || cfg_cb(),
-                                            )),
-                                    ),
+                                    view()
+                                        .min_h(px(36.0))
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(row_label("Config"))
+                                        .child(tonal_icon_pill(
+                                            "config.toml",
+                                            || icon_external(current_theme().ink_muted_hex),
+                                            move || cfg_cb(),
+                                        )),
                                 )
                         })
                     })
@@ -4135,15 +4107,16 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                             .child(
                                 text(move || {
                                     if test_busy.get() {
-                                        "测试中…"
+                                        "Testing…"
                                     } else {
-                                        "测试连接"
+                                        "Test"
                                     }
                                 })
                                 .font_family(UI_FONT)
                                 .text_size(px(12.0))
                                 .line_height(px(16.0))
-                                .font_weight(FontWeight::MEDIUM)
+                                .font_weight(FontWeight(500))
+                                .font_variation_settings("'opsz' 12, 'ROND' 32")
                                 .text_color(move || current_theme().ink),
                             ),
                     )
@@ -4191,16 +4164,17 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                                         .size(px(13.0))
                                         .flex_shrink(0.0)
                                         .accessible(true)
-                                        .label("已保存")
+                                        .label("Saved")
                                         .accessibility_live_region(|| LiveRegion::Polite)
                                 },
                             ))
                             .child(
-                                text("保存")
+                                text(move || if saved_flash.get() { "Saved" } else { "Save" })
                                     .font_family(UI_FONT)
                                     .text_size(px(12.0))
                                     .line_height(px(16.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight(600))
+                                    .font_variation_settings("'opsz' 12, 'ROND' 32")
                                     .text_color(move || {
                                         let t = current_theme();
                                         if saved_flash.get() {
@@ -4256,7 +4230,6 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
     let sel_cloud = on_select_mode.clone();
     let d_local_card = draft.clone();
     let d_cloud_card = draft.clone();
-    let d_hotkey = draft.clone();
     let scan_local = on_scan_ollama.clone();
     let scan_cloud = on_scan_ollama.clone();
     let scan_btn = on_scan_ollama.clone();
@@ -4354,8 +4327,10 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                 .font_family(UI_FONT)
                 .text_size(px(20.0))
                 .line_height(px(26.0))
-                .letter_spacing(px(-0.4))
-                .font_weight(FontWeight::SEMIBOLD)
+                .letter_spacing(px(-0.45))
+                .font_weight(FontWeight(600))
+                .font_variation_settings("'opsz' 24, 'ROND' 20")
+                .font_feature_settings("'calt'")
                 .text_color(move || current_theme().ink),
         );
 
@@ -4415,11 +4390,12 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                     },
                 ))
                 .child(
-                    text("本地离线")
+                    text("Local")
                         .font_family(UI_FONT)
                         .text_size(px(13.0))
                         .line_height(px(18.0))
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight(500))
+                        .font_variation_settings("'opsz' 13, 'ROND' 32")
                         .text_color(move || {
                             let t = current_theme();
                             if mode.get() == OnboardingMode::Local {
@@ -4465,11 +4441,12 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                 .selected(move || mode.get() == OnboardingMode::Cloud)
                 .on_press(move || sel_cloud(OnboardingMode::Cloud))
                 .child(
-                    text("云端 API")
+                    text("Cloud")
                         .font_family(UI_FONT)
                         .text_size(px(13.0))
                         .line_height(px(18.0))
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight(500))
+                        .font_variation_settings("'opsz' 13, 'ROND' 32")
                         .text_color(move || {
                             let t = current_theme();
                             if mode.get() == OnboardingMode::Cloud {
@@ -4497,95 +4474,68 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
 
             view()
                 .w_full()
-                .py(px(4.0))
-                .gap(px(1.0))
-                .rounded(px(14.0))
-                .border_curve(BorderCurve::Continuous)
-                .bg(move || {
-                    if current_theme().is_dark {
-                        Color(0x1E1E_21E8)
-                    } else {
-                        Color(0xFFFF_FFF2)
-                    }
-                })
-                .border_1()
-                .border_color(move || {
-                    if current_theme().is_dark {
-                        Color(0xFFFF_FF14)
-                    } else {
-                        Color(0x0000_000E)
-                    }
-                })
-                .overflow_hidden()
+                .gap(px(12.0))
                 .child(
                     view()
-                        .px(px(14.0))
-                        .py(px(9.0))
+                        .w_full()
                         .flex_row()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(row_label("预设"))
-                        .child(
-                            view()
-                                .flex_1()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap(px(6.0))
-                                .children(lp_i.iter().map(|p| {
-                                    preset_pill(
-                                        p.id,
-                                        p.label,
-                                        d.clone(),
-                                        footer_status,
-                                        footer_is_err,
-                                        ollama_models,
-                                        ollama_status,
-                                        scan_p.clone(),
-                                    )
-                                })),
-                        ),
+                        .flex_wrap()
+                        .justify_center()
+                        .gap(px(6.0))
+                        .children(lp_i.iter().map(|p| {
+                            preset_pill(
+                                p.id,
+                                p.label,
+                                d.clone(),
+                                footer_status,
+                                footer_is_err,
+                                ollama_models,
+                                ollama_status,
+                                scan_p.clone(),
+                            )
+                        })),
                 )
-                .child(kv_row(
-                    "接口地址",
-                    well_single_input(
-                        "接口地址",
-                        "http://127.0.0.1:11434/v1/chat/completions",
-                        d_ep.endpoint,
-                        sub_ep,
-                    ),
-                ))
                 .child(
                     view()
-                        .px(px(14.0))
-                        .py(px(8.0))
-                        .gap(px(7.0))
+                        .gap(px(6.0))
+                        .child(kv_row(
+                            "URL",
+                            well_single_input(
+                                "URL",
+                                "http://127.0.0.1:11434/v1/chat/completions",
+                                d_ep.endpoint,
+                                sub_ep,
+                            ),
+                        ))
                         .child(
                             view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(10.0))
-                                .child(row_label("模型名称"))
+                                .gap(px(6.0))
                                 .child(
                                     view()
-                                        .flex_1()
                                         .flex_row()
                                         .items_center()
-                                        .gap(px(8.0))
+                                        .gap(px(10.0))
+                                        .child(row_label("Model"))
                                         .child(
-                                            view().flex_1().child(well_single_input(
-                                                "模型名称",
-                                                "qwen2.5:3b",
-                                                d_m.model,
-                                                sub_m,
-                                            )),
-                                        )
-                                        .child(tonal_icon_pill(
-                                            "扫描",
-                                            || icon_refresh(current_theme().ink_muted_hex),
-                                            move || scan_b(),
-                                        )),
-                                ),
-                        )
+                                            view()
+                                                .flex_1()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(8.0))
+                                                .child(
+                                                    view().flex_1().child(well_single_input(
+                                                        "Model",
+                                                        "qwen2.5:3b",
+                                                        d_m.model,
+                                                        sub_m,
+                                                    )),
+                                                )
+                                                .child(icon_scan_btn(
+                                                    "Scan models",
+                                                    move || scan_b(),
+                                                )),
+                                        ),
+                                )
                         .child(when(
                             move || {
                                 !ollama_models.get().is_empty()
@@ -4594,7 +4544,7 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                             move || {
                                 let dc = d_chips.clone();
                                 view()
-                                    .pl(px(84.0))
+                                    .pl(px(74.0))
                                     .gap(px(6.0))
                                     .child(when(
                                         move || !ollama_status.get().is_empty(),
@@ -4675,6 +4625,7 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                                     )
                             },
                         )),
+                    ),
                 )
                 .child(when(
                     move || detected.get() == DetectedLocal::None,
@@ -4682,17 +4633,14 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                         let cc_btn = cc_i.clone();
                         view().child(
                             view()
-                                .px(px(14.0))
-                                .py(px(8.0))
+                                .pt(px(2.0))
                                 .flex_row()
                                 .items_center()
-                                .gap(px(10.0))
-                                .child(row_label("安装命令"))
                                 .child(
                                     button()
                                         .flex_1()
-                                        .h(px(30.0))
-                                        .px(px(11.0))
+                                        .h(px(32.0))
+                                        .px(px(12.0))
                                         .rounded(px(8.0))
                                         .border_curve(BorderCurve::Continuous)
                                         .flex_row()
@@ -4705,13 +4653,14 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                                             s.outline(px(2.0))
                                                 .outline_color(move || current_theme().accent)
                                         })
-                                        .accessibility_label("复制 Ollama 拉取命令")
+                                        .accessibility_label("Copy Ollama pull command")
                                         .on_press(move || cc_btn())
                                         .child(
                                             text("ollama pull qwen2.5:3b")
-                                                .font_family("Cascadia Mono, Consolas, monospace")
+                                                .font_family(MONO_FONT)
                                                 .text_size(px(12.0))
                                                 .line_height(px(16.0))
+                                                .font_weight(FontWeight(400))
                                                 .text_color(move || current_theme().ink_secondary),
                                         )
                                         .child(
@@ -4745,53 +4694,26 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
 
         view()
             .w_full()
-            .py(px(4.0))
-            .gap(px(1.0))
-            .rounded(px(14.0))
-            .border_curve(BorderCurve::Continuous)
-            .bg(move || {
-                if current_theme().is_dark {
-                    Color(0x1E1E_21E8)
-                } else {
-                    Color(0xFFFF_FFF2)
-                }
-            })
-            .border_1()
-            .border_color(move || {
-                if current_theme().is_dark {
-                    Color(0xFFFF_FF14)
-                } else {
-                    Color(0x0000_000E)
-                }
-            })
-            .overflow_hidden()
+            .gap(px(12.0))
             .child(
                 view()
-                    .px(px(14.0))
-                    .py(px(9.0))
+                    .w_full()
                     .flex_row()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(row_label("预设"))
-                    .child(
-                        view()
-                            .flex_1()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap(px(6.0))
-                            .children(cp_i.iter().map(|p| {
-                                preset_pill(
-                                    p.id,
-                                    p.label,
-                                    d.clone(),
-                                    footer_status,
-                                    footer_is_err,
-                                    ollama_models,
-                                    ollama_status,
-                                    scan_p.clone(),
-                                )
-                            })),
-                    ),
+                    .flex_wrap()
+                    .justify_center()
+                    .gap(px(6.0))
+                    .children(cp_i.iter().map(|p| {
+                        preset_pill(
+                            p.id,
+                            p.label,
+                            d.clone(),
+                            footer_status,
+                            footer_is_err,
+                            ollama_models,
+                            ollama_status,
+                            scan_p.clone(),
+                        )
+                    })),
             )
             .child(
                 when(
@@ -4801,10 +4723,11 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                         let sk = sub_k.clone();
                         let sm = sub_m.clone();
                         view()
+                            .gap(px(6.0))
                             .child(kv_row(
-                                "API Key",
+                                "Key",
                                 secret_input_row(
-                                    "API Key",
+                                    "Key",
                                     "sk-…",
                                     dm.api_key,
                                     dm.show_key,
@@ -4812,9 +4735,9 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                                 ),
                             ))
                             .child(kv_row(
-                                "模型名称",
+                                "Model",
                                 well_single_input(
-                                    "模型名称",
+                                    "Model",
                                     "deepseek-chat",
                                     dm.model,
                                     sm,
@@ -4825,9 +4748,9 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                 .otherwise(move || {
                     let sa = sub_a.clone();
                     kv_row(
-                        "授权头",
+                        "Auth",
                         secret_input_row(
-                            "Authorization",
+                            "Auth",
                             "DeepL-Auth-Key …",
                             d_a.http_auth,
                             d_a.show_key,
@@ -4837,16 +4760,6 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                 }),
             )
     });
-
-    let hotkey_strip = view()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap(px(24.0))
-        .pt(px(4.0))
-        .child(welcome_keycap(d_hotkey.hotkey, "翻译"))
-        .child(welcome_keycap(d_hotkey.rewrite_hotkey, "改写"))
-        .child(welcome_keycap(d_hotkey.ocr_hotkey, "截图"));
 
     let center = scroll().flex_1().child(
         view()
@@ -4858,13 +4771,12 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
             .child(
                 view()
                     .w_full()
-                    .max_w(px(500.0))
+                    .max_w(px(440.0))
                     .items_center()
-                    .gap(px(18.0))
+                    .gap(px(22.0))
                     .child(brand_header)
                     .child(segmented)
-                    .child(config_card)
-                    .child(hotkey_strip),
+                    .child(config_card),
             ),
     );
 
@@ -4908,11 +4820,12 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                         })
                         .on_press(move || open_full())
                         .child(
-                            text("完整设置")
+                            text("Settings")
                                 .font_family(UI_FONT)
                                 .text_size(px(12.0))
                                 .line_height(px(16.0))
-                                .font_weight(FontWeight::MEDIUM)
+                                .font_weight(FontWeight(500))
+                                .font_variation_settings("'opsz' 12, 'ROND' 32")
                                 .text_color(move || current_theme().ink_muted),
                         ),
                 )
@@ -4982,15 +4895,16 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                         .child(
                             text(move || {
                                 if test_busy.get() {
-                                    "测试中…"
+                                    "Testing…"
                                 } else {
-                                    "测试连接"
+                                    "Test"
                                 }
                             })
                             .font_family(UI_FONT)
                             .text_size(px(12.0))
                             .line_height(px(16.0))
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(FontWeight(500))
+                            .font_variation_settings("'opsz' 12, 'ROND' 32")
                             .text_color(move || current_theme().ink),
                         ),
                 )
@@ -5011,11 +4925,12 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
                         })
                         .on_press(move || done_bar())
                         .child(
-                            text("开始使用")
+                            text("Start")
                                 .font_family(UI_FONT)
                                 .text_size(px(12.0))
                                 .line_height(px(16.0))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight(600))
+                                .font_variation_settings("'opsz' 12, 'ROND' 32")
                                 .text_color(move || current_theme().cta_ink),
                         ),
                 ),
@@ -5052,48 +4967,6 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
             .child(action_bar)
             .into_element()
     }
-}
-
-fn welcome_keycap(key_sig: Signal<String>, caption: &'static str) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .child(
-            view()
-                .h(px(21.0))
-                .px(px(7.0))
-                .rounded(px(5.0))
-                .border_curve(BorderCurve::Continuous)
-                .border_1()
-                .border_color(move || current_theme().card_border)
-                .bg(move || current_theme().well)
-                .items_center()
-                .justify_center()
-                .child(
-                    text(move || {
-                        let k = key_sig.get();
-                        if k.trim().is_empty() {
-                            "—".to_string()
-                        } else {
-                            k
-                        }
-                    })
-                    .font_family(UI_FONT)
-                    .text_size(px(11.0))
-                    .line_height(px(14.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .tabular_nums()
-                    .text_color(move || current_theme().ink_secondary),
-                ),
-        )
-        .child(
-            text(caption)
-                .font_family(UI_FONT)
-                .text_size(px(12.0))
-                .line_height(px(16.0))
-                .text_color(move || current_theme().ink_muted),
-        )
 }
 
 fn endpoint_host(endpoint: &str) -> String {
@@ -5150,27 +5023,24 @@ fn local_llm_card(
         }
     };
 
-    grouped_card().child(
-        view()
-            .min_h(px(44.0))
-            .px(px(14.0))
-            .py(px(7.0))
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(px(10.0))
-            .accessible(true)
-            .label(move || {
-                if busy.get() {
-                    "本地 llama-server 正在启动或探测"
-                } else {
-                    match state.get() {
-                        LocalLlmState::Running => "本地 llama-server 运行中",
-                        LocalLlmState::Stopped => "本地 llama-server 已停止",
-                        LocalLlmState::NotInstalled => "未检测到本地 llama-server 启动脚本",
-                    }
+    view()
+        .min_h(px(40.0))
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(10.0))
+        .accessible(true)
+        .label(move || {
+            if busy.get() {
+                "llama-server starting"
+            } else {
+                match state.get() {
+                    LocalLlmState::Running => "llama-server running",
+                    LocalLlmState::Stopped => "llama-server stopped",
+                    LocalLlmState::NotInstalled => "llama-server not configured",
                 }
-            })
+            }
+        })
             .child(
                 view()
                     .flex_row()
@@ -5220,11 +5090,12 @@ fn local_llm_card(
                             .min_w(px(0.0))
                             .gap(px(2.0))
                             .child(
-                                text("本地 llama-server")
+                                text("llama-server")
                                     .font_family(UI_FONT)
                                     .text_size(px(13.0))
                                     .line_height(px(17.0))
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .font_weight(FontWeight(500))
+                                    .font_variation_settings("'opsz' 13, 'ROND' 32")
                                     .text_color(move || current_theme().ink),
                             )
                             .child(
@@ -5301,7 +5172,7 @@ fn local_llm_card(
                             .duration(move || motion_ms(120.0))
                             .ease_bezier(0.23, 1.0, 0.32, 1.0)
                             .disabled(busy)
-                            .accessibility_label("刷新本地模型状态")
+                            .accessibility_label("Refresh status")
                             .on_press(move || on_probe())
                             .child(svg(move || icon_refresh(current_theme().ink_muted_hex)).size(px(13.0))),
                     )
@@ -5325,11 +5196,12 @@ fn local_llm_card(
                                 .disabled(busy)
                                 .on_press(move || s())
                                 .child(
-                                    text("停止")
+                                    text("Stop")
                                         .font_family(UI_FONT)
                                         .text_size(px(12.0))
                                         .line_height(px(16.0))
-                                        .font_weight(FontWeight::MEDIUM)
+                                        .font_weight(FontWeight(500))
+                                        .font_variation_settings("'opsz' 12, 'ROND' 32")
                                         .text_color(move || current_theme().err),
                                 )
                         },
@@ -5354,17 +5226,17 @@ fn local_llm_card(
                                 .disabled(busy)
                                 .on_press(move || s())
                                 .child(
-                                    text("启动")
+                                    text("Start")
                                         .font_family(UI_FONT)
                                         .text_size(px(12.0))
                                         .line_height(px(16.0))
-                                        .font_weight(FontWeight::MEDIUM)
+                                        .font_weight(FontWeight(500))
+                                        .font_variation_settings("'opsz' 12, 'ROND' 32")
                                         .text_color(move || current_theme().accent),
                                 )
                         },
                     )),
-            ),
-    )
+            )
 }
 
 fn deep_cloud_card(draft: DraftState, on_save: Rc<dyn Fn()>) -> impl IntoElement {
@@ -5372,12 +5244,14 @@ fn deep_cloud_card(draft: DraftState, on_save: Rc<dyn Fn()>) -> impl IntoElement
     let has_override = move || !draft.deep_endpoint.get().trim().is_empty();
     let d_body = draft.clone();
 
-    grouped_card()
+    view()
+        .gap(px(6.0))
         .child(
             button()
                 .w_full()
-                .h(px(40.0))
-                .px(px(14.0))
+                .h(px(34.0))
+                .rounded(px(8.0))
+                .border_curve(BorderCurve::Continuous)
                 .flex_row()
                 .items_center()
                 .justify_between()
@@ -5386,18 +5260,19 @@ fn deep_cloud_card(draft: DraftState, on_save: Rc<dyn Fn()>) -> impl IntoElement
                 .focus_visible(|s| {
                     s.outline(px(2.0))
                         .outline_color(move || current_theme().accent)
-                        .outline_offset(px(-2.0))
+                        .outline_offset(px(1.0))
                 })
                 .expanded(move || Some(deep_expanded.get()))
-                .accessibility_label("展开或收起深度精译云端接口")
+                .accessibility_label("Toggle deep endpoint")
                 .on_press(move || deep_expanded.set(!deep_expanded.get_untracked()))
                 .child(
-                    text("深度精译云端接口")
+                    text("Deep")
                         .font_family(UI_FONT)
                         .text_size(px(13.0))
                         .line_height(px(18.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || current_theme().ink),
+                        .font_weight(FontWeight(500))
+                        .font_variation_settings("'opsz' 13, 'ROND' 32")
+                        .text_color(move || current_theme().ink_secondary),
                 )
                 .child(
                     view()
@@ -5440,24 +5315,25 @@ fn deep_cloud_card(draft: DraftState, on_save: Rc<dyn Fn()>) -> impl IntoElement
                 let on_sub_key = submit_cb(&on_save);
                 let on_sub_model = submit_cb(&on_save);
                 view()
+                    .gap(px(6.0))
                     .child(kv_row(
-                        "精译地址",
+                        "URL",
                         well_single_input(
-                            "深度精译接口地址",
+                            "Deep URL",
                             move || d.endpoint.get(),
                             d.deep_endpoint,
                             on_sub_ep,
                         ),
                     ))
                     .child(kv_row(
-                        "精译密钥",
+                        "Key",
                         secret_input_row(
-                            "深度精译密钥",
+                            "Deep key",
                             move || {
                                 if is_local_url(&d.deep_endpoint.get()) {
                                     String::new()
                                 } else {
-                                    "sk-...".to_string()
+                                    "sk-…".to_string()
                                 }
                             },
                             d.deep_api_key,
@@ -5466,9 +5342,9 @@ fn deep_cloud_card(draft: DraftState, on_save: Rc<dyn Fn()>) -> impl IntoElement
                         ),
                     ))
                     .child(kv_row(
-                        "精译模型",
+                        "Model",
                         well_single_input(
-                            "深度精译模型",
+                            "Deep model",
                             move || d.model.get(),
                             d.deep_model,
                             on_sub_model,
@@ -5504,7 +5380,7 @@ fn vocab_pane(
     };
 
     view()
-        .gap(px(12.0))
+        .gap(px(20.0))
         .child(
             view()
                 .flex_row()
@@ -5512,8 +5388,8 @@ fn vocab_pane(
                 .gap(px(8.0))
                 .child(
                     view().flex_1().child(well_single_input(
-                        "搜索生词",
-                        "搜索单词、释义或例句…",
+                        "Search",
+                        "Search…",
                         query,
                         |_| {},
                     )),
@@ -5593,11 +5469,12 @@ fn vocab_pane(
                             .flex_shrink(0.0),
                         )
                         .child(
-                            text("导出 Anki (.tsv)")
+                            text(move || if export_flash.get() { "Exported" } else { "Export" })
                                 .font_family(UI_FONT)
                                 .text_size(px(12.0))
                                 .line_height(px(16.0))
-                                .font_weight(FontWeight::MEDIUM)
+                                .font_weight(FontWeight(500))
+                                .font_variation_settings("'opsz' 12, 'ROND' 32")
                                 .text_color(move || {
                                     let t = current_theme();
                                     if export_flash.get() {
@@ -5625,34 +5502,44 @@ fn vocab_pane(
             when(
                 move || filtered().is_empty(),
                 move || {
-                    grouped_card().child(
+                    view().child(
                         when(
                             move || entries.get().is_empty(),
                             move || {
                                 view()
-                                    .py(px(40.0))
+                                    .py(px(48.0))
                                     .items_center()
                                     .justify_center()
+                                    .gap(px(8.0))
                                     .accessible(true)
-                                    .label("生词本为空")
+                                    .label("Empty")
                                     .child(
                                         svg(move || {
                                             icon_star(current_theme().ink_muted_hex, false)
                                         })
-                                        .size(px(22.0)),
+                                        .size(px(20.0)),
+                                    )
+                                    .child(
+                                        text("Empty")
+                                            .font_family(UI_FONT)
+                                            .text_size(px(13.0))
+                                            .line_height(px(18.0))
+                                            .font_variation_settings("'opsz' 13, 'ROND' 32")
+                                            .text_color(move || current_theme().ink_muted),
                                     )
                             },
                         )
                         .otherwise(move || {
                             view()
-                                .py(px(32.0))
+                                .py(px(40.0))
                                 .items_center()
                                 .justify_center()
                                 .child(
-                                    text("未找到匹配词条")
+                                    text("No matches")
                                         .font_family(UI_FONT)
                                         .text_size(px(13.0))
                                         .line_height(px(18.0))
+                                        .font_variation_settings("'opsz' 13, 'ROND' 32")
                                         .text_color(move || current_theme().ink_muted),
                                 )
                         }),
@@ -5662,7 +5549,7 @@ fn vocab_pane(
             .otherwise(move || {
                 let on_speak_outer = on_speak.clone();
                 let on_delete_outer = on_delete.clone();
-                view().gap(px(8.0)).child(each(
+                view().gap(px(18.0)).child(each(
                     filtered,
                     |e| e.id.clone(),
                     move |entry, _| {
@@ -5680,10 +5567,8 @@ fn vocab_pane(
                         let del_cb = on_delete_outer.clone();
                         let del_hovered = signal(false);
 
-                        grouped_card().child(
+                        view().child(
                             view()
-                                .px(px(14.0))
-                                .py(px(11.0))
                                 .flex_row()
                                 .items_start()
                                 .justify_between()
@@ -5692,14 +5577,16 @@ fn vocab_pane(
                                     view()
                                         .flex_1()
                                         .min_w(px(0.0))
-                                        .gap(px(3.0))
+                                        .gap(px(4.0))
                                         .child(
                                             text(word)
                                                 .font_family(UI_FONT)
-                                                .text_size(px(14.0))
-                                                .line_height(px(20.0))
-                                                .letter_spacing(px(-0.28))
-                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_size(px(16.0))
+                                                .line_height(px(22.0))
+                                                .letter_spacing(px(-0.3))
+                                                .font_weight(FontWeight(580))
+                                                .font_variation_settings("'opsz' 18, 'ROND' 25")
+                                                .font_feature_settings("'calt'")
                                                 .text_color(move || current_theme().ink),
                                         )
                                         .child(
@@ -5767,7 +5654,7 @@ fn vocab_pane(
                                                 .transition_transform()
                                                 .duration(move || motion_ms(120.0))
                                                 .ease_bezier(0.23, 1.0, 0.32, 1.0)
-                                                .accessibility_label("朗读单词")
+                                                .accessibility_label("Speak")
                                                 .on_press(move || speak_cb(word_spk.clone()))
                                                 .child(
                                                     svg(move || {
@@ -5788,7 +5675,7 @@ fn vocab_pane(
                                                 .transition_transform()
                                                 .duration(move || motion_ms(120.0))
                                                 .ease_bezier(0.23, 1.0, 0.32, 1.0)
-                                                .accessibility_label("删除词条")
+                                                .accessibility_label("Delete")
                                                 .on_mouse_enter(move |_: &MouseEvent| {
                                                     del_hovered.set(true);
                                                 })
@@ -5872,7 +5759,7 @@ fn secret_input_row(
                 .duration(move || motion_ms(140.0))
                 .ease_bezier(0.23, 1.0, 0.32, 1.0)
                 .selected(show_sig)
-                .accessibility_label("切换密钥显示")
+                .accessibility_label("Toggle key visibility")
                 .on_press(move || show_toggle(show_sig))
                 .child(
                     svg(move || icon_eye(current_theme().ink_muted_hex, show_sig.get()))
@@ -5891,7 +5778,6 @@ fn hotkey_row(
 
     view()
         .h(px(36.0))
-        .px(px(14.0))
         .flex_row()
         .items_center()
         .justify_between()
@@ -5900,6 +5786,10 @@ fn hotkey_row(
                 .font_family(UI_FONT)
                 .text_size(px(13.0))
                 .line_height(px(19.0))
+                .letter_spacing(px(-0.08))
+                .font_weight(FontWeight(450))
+                .font_variation_settings("'opsz' 13, 'ROND' 32")
+                .font_feature_settings("'calt'")
                 .text_color(move || current_theme().ink),
         )
         .child(
@@ -5932,7 +5822,7 @@ fn hotkey_row(
                 .child(
                     button()
                         .h(px(28.0))
-                        .px(px(6.0))
+                        .px(px(4.0))
                         .flex_row()
                         .items_center()
                         .justify_end()
@@ -5945,7 +5835,7 @@ fn hotkey_row(
                             if is_rec() {
                                 t.accent
                             } else {
-                                t.card_border
+                                Color(0x0000_0000)
                             }
                         })
                         .bg(move || {
@@ -5953,7 +5843,7 @@ fn hotkey_row(
                             if is_rec() {
                                 t.accent_soft
                             } else {
-                                t.well
+                                Color(0x0000_0000)
                             }
                         })
                         .hover(|s| {
@@ -5961,7 +5851,7 @@ fn hotkey_row(
                                 if is_rec() {
                                     current_theme().accent_soft
                                 } else {
-                                    current_theme().well_hover
+                                    current_theme().btn
                                 }
                             })
                         })
@@ -5986,12 +5876,13 @@ fn hotkey_row(
                     when(
                         is_rec,
                         move || {
-                            text("按下组合键…")
+                            text("Press keys…")
                                 .font_family(UI_FONT)
                                 .px(px(6.0))
                                 .text_size(px(11.0))
                                 .line_height(px(14.0))
-                                .font_weight(FontWeight::MEDIUM)
+                                .font_weight(FontWeight(500))
+                                .font_variation_settings("'opsz' 11, 'ROND' 35")
                                 .text_color(move || current_theme().accent)
                         },
                     )
@@ -6009,56 +5900,41 @@ fn hotkey_row(
                             parts_fn,
                             |(i, s)| format!("{i}:{s}"),
                             move |item, _| {
-                                let (idx, label) = item.get_untracked();
+                                let (_, label) = item.get_untracked();
                                 view()
-                                    .flex_row()
+                                    .h(px(22.0))
+                                    .min_w(px(22.0))
+                                    .px(px(7.0))
+                                    .rounded(px(6.0))
+                                    .border_curve(BorderCurve::Continuous)
+                                    .border_1()
+                                    .border_color(move || {
+                                        let t = current_theme();
+                                        if t.is_dark {
+                                            Color(0xFFFF_FF18)
+                                        } else {
+                                            Color(0x0000_0012)
+                                        }
+                                    })
+                                    .bg(move || {
+                                        let t = current_theme();
+                                        if t.is_dark {
+                                            Color(0xFFFF_FF0E)
+                                        } else {
+                                            Color(0xFFFF_FFFF)
+                                        }
+                                    })
                                     .items_center()
-                                    .gap(px(4.0))
-                                    .child(when(
-                                        move || idx > 0,
-                                        move || {
-                                            text("+")
-                                                .font_family(UI_FONT)
-                                                .text_size(px(11.0))
-                                                .line_height(px(14.0))
-                                                .text_color(move || current_theme().ink_muted)
-                                        },
-                                    ))
+                                    .justify_center()
                                     .child(
-                                        view()
-                                            .h(px(20.0))
-                                            .min_w(px(20.0))
-                                            .px(px(6.0))
-                                            .rounded(px(5.0))
-                                            .border_curve(BorderCurve::Continuous)
-                                            .border_1()
-                                            .border_color(move || {
-                                                let t = current_theme();
-                                                if t.is_dark {
-                                                    Color(0xFFFF_FF20)
-                                                } else {
-                                                    Color(0x0000_001C)
-                                                }
-                                            })
-                                            .bg(move || {
-                                                let t = current_theme();
-                                                if t.is_dark {
-                                                    Color(0xFFFF_FF14)
-                                                } else {
-                                                    Color(0xFFFF_FFFF)
-                                                }
-                                            })
-                                            .items_center()
-                                            .justify_center()
-                                            .child(
-                                                text(label)
-                                                    .font_family(UI_FONT)
-                                                    .text_size(px(11.0))
-                                                    .line_height(px(14.0))
-                                                    .tabular_nums()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(move || current_theme().ink),
-                                            ),
+                                        text(label)
+                                            .font_family(UI_FONT)
+                                            .text_size(px(11.0))
+                                            .line_height(px(14.0))
+                                            .font_weight(FontWeight(500))
+                                            .font_variation_settings("'opsz' 11, 'ROND' 35")
+                                            .font_feature_settings("'ss02', 'tnum'")
+                                            .text_color(move || current_theme().ink_secondary),
                                     )
                             },
                         ))
@@ -6249,9 +6125,11 @@ fn live_glass_preview() -> impl IntoElement {
                     text("Serendipity")
                         .font_family(UI_FONT)
                         .text_size(px(16.0))
-                        .line_height(px(21.0))
-                        .letter_spacing(px(-0.32))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .line_height(px(22.0))
+                        .letter_spacing(px(-0.3))
+                        .font_weight(FontWeight(580))
+                        .font_variation_settings("'opsz' 18, 'ROND' 25")
+                        .font_feature_settings("'calt'")
                         .text_color(move || current_theme().ink),
                 )
                 .child(
@@ -6299,17 +6177,22 @@ fn live_glass_preview() -> impl IntoElement {
                                 .font_family(UI_FONT)
                                 .text_size(px(11.0))
                                 .line_height(px(14.0))
-                                .letter_spacing(px(0.22))
-                                .font_weight(FontWeight::MEDIUM)
+                                .letter_spacing(px(0.3))
+                                .font_weight(FontWeight(500))
+                                .font_variation_settings("'opsz' 11, 'ROND' 35")
+                                .font_feature_settings("'ss02', 'tnum'")
                                 .text_color(move || current_theme().ink_secondary),
                         ),
                 )
                 .child(
-                    text("不期而遇的美好；意外之喜")
+                    text("Happy accident; fortunate find")
                         .font_family(UI_FONT)
                         .text_size(px(14.0))
                         .line_height(px(22.0))
-                        .font_weight(FontWeight::MEDIUM)
+                        .letter_spacing(px(-0.12))
+                        .font_weight(FontWeight(450))
+                        .font_variation_settings("'opsz' 14, 'ROND' 30")
+                        .font_feature_settings("'calt'")
                         .text_color(move || current_theme().ink),
                 ),
         );
@@ -6527,8 +6410,8 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
         .flex_shrink(0.0)
         .window_drag(false)
         .child(popup_icon_btn(
-            "朗读原文",
-            move || "朗读",
+            "Speak",
+            move || "Speak",
             hovered_action,
             move || Color(0x0000_0000),
             hover_bg,
@@ -6537,8 +6420,8 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
             move || on_speak(),
         ))
         .child(popup_icon_btn(
-            "收藏到生词本",
-            move || if popup_state.starred.get() { "取消收藏" } else { "收藏" },
+            "Save",
+            move || if popup_state.starred.get() { "Saved" } else { "Save" },
             hovered_action,
             move || {
                 if popup_state.starred.get() {
@@ -6557,8 +6440,8 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
             move || on_star(),
         ))
         .child(popup_icon_btn(
-            "替换原文",
-            move || "原位替换",
+            "Replace",
+            move || "Replace",
             hovered_action,
             move || Color(0x0000_0000),
             hover_bg,
@@ -6567,8 +6450,8 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
             move || on_replace(),
         ))
         .child(popup_icon_btn(
-            "复制译文",
-            move || "复制",
+            "Copy",
+            move || if popup_state.copied.get() { "Copied" } else { "Copy" },
             hovered_action,
             move || {
                 if popup_state.copied.get() {
@@ -6593,8 +6476,8 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
             move || on_copy(),
         ))
         .child(popup_icon_btn(
-            "钉住窗口",
-            move || if popup_state.pinned.get() { "取消钉住" } else { "钉住" },
+            "Pin",
+            move || if popup_state.pinned.get() { "Unpin" } else { "Pin" },
             hovered_action,
             move || {
                 if popup_state.pinned.get() {
@@ -6613,8 +6496,8 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
             move || on_pin(),
         ))
         .child(popup_icon_btn(
-            "关闭",
-            move || "关闭",
+            "Close",
+            move || "Close",
             hovered_action,
             move || Color(0x0000_0000),
             hover_bg,
@@ -6810,7 +6693,10 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
                                 .font_family(UI_FONT)
                                 .text_size(px(15.0))
                                 .line_height(px(24.0))
-                                .font_weight(FontWeight::MEDIUM)
+                                .letter_spacing(px(-0.15))
+                                .font_weight(FontWeight(450))
+                                .font_variation_settings("'opsz' 15, 'ROND' 30")
+                                .font_feature_settings("'calt'")
                                 .text_color(move || {
                                     if popup_state.glass_dark.get() {
                                         Color(0xF5F5_F7F2)
@@ -6825,6 +6711,10 @@ pub(crate) fn render_popup_card(popup_state: PopupState, actions: PopupActions) 
                         .font_family(UI_FONT)
                         .text_size(px(15.0))
                         .line_height(px(24.0))
+                        .letter_spacing(px(-0.15))
+                        .font_weight(FontWeight(450))
+                        .font_variation_settings("'opsz' 15, 'ROND' 30")
+                        .font_feature_settings("'calt'")
                         .text_color(move || {
                             if popup_state.fsm.get() == PopupFsm::Error {
                                 if popup_state.glass_dark.get() {
@@ -7286,16 +7176,30 @@ fn show_toggle(sig: Signal<bool>) {
     sig.set(!sig.get_untracked());
 }
 
-fn grouped_card() -> View {
-    view()
-        .py(px(4.0))
-        .gap(px(1.0))
-        .rounded(px(12.0))
+fn icon_scan_btn(
+    label: &'static str,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .size(px(32.0))
+        .flex_shrink(0.0)
+        .items_center()
+        .justify_center()
+        .rounded(px(8.0))
         .border_curve(BorderCurve::Continuous)
-        .bg(move || current_theme().card)
-        .border_1()
-        .border_color(move || current_theme().card_border)
-        .overflow_hidden()
+        .bg(move || current_theme().btn)
+        .hover(|s| s.bg(move || current_theme().btn_hover))
+        .active(|s| s.scale(0.96))
+        .focus_visible(|s| {
+            s.outline(px(2.0))
+                .outline_color(move || current_theme().accent)
+        })
+        .transition_transform()
+        .duration(move || motion_ms(140.0))
+        .ease_bezier(0.23, 1.0, 0.32, 1.0)
+        .accessibility_label(label)
+        .on_press(on_press)
+        .child(svg(move || icon_refresh(current_theme().ink_muted_hex)).size(px(14.0)))
 }
 
 fn skeleton_pill(width_ratio: f32, is_dark: Signal<bool>) -> View {
@@ -7316,18 +7220,20 @@ fn skeleton_pill(width_ratio: f32, is_dark: Signal<bool>) -> View {
 fn row_label(label: &'static str) -> Text {
     text(label)
         .font_family(UI_FONT)
-        .w(px(74.0))
+        .w(px(64.0))
         .flex_shrink(0.0)
         .text_size(px(13.0))
         .line_height(px(19.0))
+        .letter_spacing(px(-0.08))
+        .font_weight(FontWeight(450))
+        .font_variation_settings("'opsz' 13, 'ROND' 32")
+        .font_feature_settings("'calt'")
         .text_color(move || current_theme().ink_secondary)
 }
 
 fn kv_row(label: &'static str, control: impl IntoElement) -> View {
     view()
-        .min_h(px(40.0))
-        .px(px(14.0))
-        .py(px(5.0))
+        .min_h(px(34.0))
         .flex_row()
         .items_center()
         .gap(px(10.0))
@@ -7598,7 +7504,6 @@ fn switch_row(
 ) -> impl IntoElement {
     view()
         .h(px(36.0))
-        .px(px(14.0))
         .flex_row()
         .items_center()
         .justify_between()
@@ -7607,6 +7512,10 @@ fn switch_row(
                 .font_family(UI_FONT)
                 .text_size(px(13.0))
                 .line_height(px(19.0))
+                .letter_spacing(px(-0.08))
+                .font_weight(FontWeight(450))
+                .font_variation_settings("'opsz' 13, 'ROND' 32")
+                .font_feature_settings("'calt'")
                 .text_color(move || current_theme().ink),
         )
         .child(

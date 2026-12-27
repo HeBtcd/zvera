@@ -4,10 +4,10 @@ use crate::glass::choose_glass_dark;
 use crate::local_llm::{DetectedLocal, LocalLlmState};
 use crate::translator::TranslateMode;
 use crate::ui::{
-    render_bubble_pill, render_onboarding_body, render_popup_card, render_rewrite_pill,
-    render_settings_body, DraftState, OnboardingMode, OnboardingViewBindings, PopupActions,
-    PopupFsm, PopupState, RewritePillFsm, SettingsTab, SettingsViewBindings, BUBBLE_SIZE,
-    REWRITE_ORB_SIZE, REWRITE_PILL_H, REWRITE_PILL_SHADOW_INSET,
+    register_app_fonts, render_bubble_pill, render_onboarding_body, render_popup_card,
+    render_rewrite_pill, render_settings_body, DraftState, OnboardingMode, OnboardingViewBindings,
+    PopupActions, PopupFsm, PopupState, RewritePillFsm, SettingsTab, SettingsViewBindings,
+    BUBBLE_SIZE, REWRITE_ORB_SIZE, REWRITE_PILL_H, REWRITE_PILL_SHADOW_INSET,
 };
 use crate::vocab::VocabEntry;
 use nsh_core::desktop::{
@@ -44,7 +44,7 @@ const STAGE_W: u32 = 500;
 const STAGE_H: u32 = 192;
 const CARD_W: u32 = 420;
 const DICT_CARD_H: u32 = 92;
-const PARA_CARD_H: u32 = 112;
+const PARA_CARD_H: u32 = 132;
 const CARD_X: u32 = (STAGE_W - CARD_W) / 2;
 const DICT_CARD_Y: u32 = (STAGE_H - DICT_CARD_H) / 2;
 const PARA_CARD_Y: u32 = (STAGE_H - PARA_CARD_H) / 2;
@@ -81,6 +81,7 @@ pub fn run_preview(out_dir: PathBuf) -> ExitCode {
 fn PreviewApp() -> impl IntoElement {
     desktop::set_quit_mode(QuitMode::Explicit);
     set_color_scheme(Appearance::Dark);
+    register_app_fonts();
 
     let out_dir = PREVIEW_DIR
         .get()
@@ -182,7 +183,7 @@ fn PreviewApp() -> impl IntoElement {
         pinned: signal(false),
         source: signal("serendipity".to_string()),
         context: signal("Finding this quiet cafe was pure serendipity.".to_string()),
-        text: signal("n. 不期而遇的美好；意外之喜；机缘巧合".to_string()),
+        text: signal("n. Happy accident; a fortunate discovery by chance".to_string()),
         copied: signal(false),
         starred: signal(true),
         card_bounds: signal(None),
@@ -234,7 +235,7 @@ fn PreviewApp() -> impl IntoElement {
         );
 
         settings_tab.set(SettingsTab::Service);
-        footer_status.set("84 ms · 你好，世界".to_string());
+        footer_status.set("84\u{00A0}ms".to_string());
         sleep_ms(1200).await;
         capture_own_window(
             "QT-Preview-Settings",
@@ -275,7 +276,7 @@ fn PreviewApp() -> impl IntoElement {
         popup_state.source.set("serendipity".to_string());
         popup_state
             .text
-            .set("n. 不期而遇的美好；意外之喜；机缘巧合".to_string());
+            .set("n. Happy accident; a fortunate discovery by chance".to_string());
         popup_state.starred.set(true);
         popup_state.pinned.set(false);
         popup_state.backdrop.set(Some(light_stage_offset_backdrop));
@@ -286,13 +287,13 @@ fn PreviewApp() -> impl IntoElement {
         stage_bg.set(dark_stage);
         card_h.set(PARA_CARD_H as f32);
         popup_state.mode.set(TranslateMode::Deep);
-        popup_state.source_badge.set(Some("深度"));
+        popup_state.source_badge.set(Some("Deep"));
         popup_state.glass_dark.set(true);
         popup_state
             .source
             .set("Liquid glass refracts background luminance cleanly along its superellipse edge.".to_string());
         popup_state.text.set(
-            "液态玻璃片元着色器在超椭圆边缘模拟折射与高光，并在高细节代码区域自动提升雾度以保证清晰。"
+            "The optical shader bends light along a continuous squircle bezel and raises frost over dense text to preserve legibility."
                 .to_string(),
         );
         popup_state.starred.set(false);
@@ -347,7 +348,7 @@ fn PreviewApp() -> impl IntoElement {
             .set("https://api.deepseek.com/v1/chat/completions".to_string());
         ob_draft.model.set("deepseek-chat".to_string());
         ob_draft.api_key.set(String::new());
-        ob_footer.set("84 ms · 你好，世界".to_string());
+        ob_footer.set("84\u{00A0}ms".to_string());
         sleep_ms(1200).await;
         capture_own_window(
             "QT-Preview-Onboarding",
@@ -569,14 +570,14 @@ fn sample_vocab_entries() -> Vec<VocabEntry> {
         VocabEntry {
             id: "sample-1".to_string(),
             word: "serendipity".to_string(),
-            translation: "n. 不期而遇的美好；意外之喜；机缘巧合".to_string(),
+            translation: "n. Happy accident; a fortunate find by chance".to_string(),
             context: "Finding this quiet cafe near the harbor was pure serendipity.".to_string(),
             created_at: 1_760_000_300,
         },
         VocabEntry {
             id: "sample-2".to_string(),
             word: "ephemeral".to_string(),
-            translation: "adj. 短暂的；瞬息的；转瞬即逝的".to_string(),
+            translation: "adj. Lasting for a very short time; fleeting".to_string(),
             context: "Glass highlights remain ephemeral as the pointer moves across the surface."
                 .to_string(),
             created_at: 1_760_000_200,
@@ -584,7 +585,7 @@ fn sample_vocab_entries() -> Vec<VocabEntry> {
         VocabEntry {
             id: "sample-3".to_string(),
             word: "lucid".to_string(),
-            translation: "adj. 清晰易懂的；神志清醒的；明澈的".to_string(),
+            translation: "adj. Expressed clearly; easy to understand".to_string(),
             context: "The documentation gave a lucid account of the rendering pipeline.".to_string(),
             created_at: 1_760_000_100,
         },

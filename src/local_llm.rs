@@ -121,11 +121,11 @@ pub fn probe_local_llm(endpoint: &str, launcher_path: &str) -> LocalLlmState {
 pub fn start_local_llm(launcher_path: &str) -> Result<(), String> {
     let trimmed = launcher_path.trim();
     if trimmed.is_empty() {
-        return Err("未配置本地模型启动脚本".to_string());
+        return Err("Launcher not set".to_string());
     }
     let path = Path::new(trimmed);
     if !path.exists() {
-        return Err(format!("启动脚本不存在: {trimmed}"));
+        return Err(format!("Launcher not found: {trimmed}"));
     }
     let is_vbs = path
         .extension()
@@ -146,7 +146,7 @@ pub fn start_local_llm(launcher_path: &str) -> Result<(), String> {
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd.spawn()
         .map(|_| ())
-        .map_err(|e| format!("启动本地模型失败: {e}"))
+        .map_err(|e| format!("Start failed: {e}"))
 }
 
 pub fn stop_local_llm() -> Result<(), String> {
@@ -157,13 +157,13 @@ pub fn stop_local_llm() -> Result<(), String> {
     cmd.creation_flags(CREATE_NO_WINDOW);
     let output = cmd
         .output()
-        .map_err(|e| format!("停止本地模型失败: {e}"))?;
+        .map_err(|e| format!("Stop failed: {e}"))?;
     if output.status.success() {
         Ok(())
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         if stderr.is_empty() {
-            Err("未能停止 llama-server.exe".to_string())
+            Err("Could not stop llama-server.exe".to_string())
         } else {
             Err(stderr)
         }

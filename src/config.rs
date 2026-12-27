@@ -233,11 +233,7 @@ pub fn apply_preset(cfg: &mut Config, id: &str) {
 }
 
 fn default_system_prompt() -> String {
-    "你是精准简洁的翻译引擎，只输出译文，不要寒暄、解释、音标或项目符号。\n\
-- 英文词或短语：给出最常用的中文释义（有常见多义可用分号隔开）。\n\
-- 英文句子或段落：直接输出自然通顺的中文译文。\n\
-- 中文内容：直接译为地道英文。"
-        .to_string()
+    "Translate concisely between English and Chinese. Output only the translation.".to_string()
 }
 
 pub fn exe_dir() -> PathBuf {
@@ -264,16 +260,16 @@ pub fn ensure_default_config() -> Result<PathBuf, String> {
     let path = default_config_path();
     if !path.exists() {
         fs::write(&path, DEFAULT_CONFIG_TEMPLATE)
-            .map_err(|e| format!("无法写入默认配置 {}: {e}", path.display()))?;
+            .map_err(|e| format!("Cannot write config {}: {e}", path.display()))?;
     }
     Ok(path)
 }
 
 pub fn load_config(path: &Path) -> Result<Config, String> {
     let raw = fs::read_to_string(path)
-        .map_err(|e| format!("无法读取配置文件 {}: {e}", path.display()))?;
+        .map_err(|e| format!("Cannot read config {}: {e}", path.display()))?;
     let cfg: Config =
-        toml::from_str(&raw).map_err(|e| format!("配置解析失败 {}: {e}", path.display()))?;
+        toml::from_str(&raw).map_err(|e| format!("Invalid config {}: {e}", path.display()))?;
     cfg.validate()?;
     Ok(cfg)
 }
@@ -281,9 +277,9 @@ pub fn load_config(path: &Path) -> Result<Config, String> {
 pub fn save_config(path: &Path, cfg: &Config) -> Result<(), String> {
     cfg.validate()?;
     let serialized =
-        toml::to_string_pretty(cfg).map_err(|e| format!("配置序列化失败: {e}"))?;
+        toml::to_string_pretty(cfg).map_err(|e| format!("Serialize failed: {e}"))?;
     fs::write(path, serialized)
-        .map_err(|e| format!("无法保存配置文件 {}: {e}", path.display()))?;
+        .map_err(|e| format!("Cannot save config {}: {e}", path.display()))?;
     Ok(())
 }
 
@@ -303,26 +299,26 @@ impl Config {
             validate_url(&self.deep_endpoint, "deep_endpoint")?;
         }
         if self.max_width < 220 || self.max_width > 1200 {
-            return Err("max_width 需在 220..=1200 之间".to_string());
+            return Err("max_width must be 220..=1200".to_string());
         }
         if self.max_height < 120 || self.max_height > 1000 {
-            return Err("max_height 需在 120..=1000 之间".to_string());
+            return Err("max_height must be 120..=1000".to_string());
         }
         match self.provider {
             Provider::Openai => {
                 validate_url(&self.openai.endpoint, "openai.endpoint")?;
                 if self.openai.model.trim().is_empty() {
-                    return Err("openai.model 不能为空".to_string());
+                    return Err("openai.model required".to_string());
                 }
             }
             Provider::Http => {
                 validate_url(&self.http.url, "http.url")?;
                 if self.http.response_json_path.trim().is_empty() {
-                    return Err("http.response_json_path 不能为空".to_string());
+                    return Err("http.response_json_path required".to_string());
                 }
                 let method = self.http.method.trim().to_ascii_uppercase();
                 if method != "POST" && method != "GET" && method != "PUT" {
-                    return Err(format!("不支持的 http.method: {}", self.http.method));
+                    return Err(format!("Unsupported http.method: {}", self.http.method));
                 }
             }
         }
@@ -365,10 +361,10 @@ impl Config {
 fn validate_url(url: &str, field: &str) -> Result<(), String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
-        return Err(format!("{field} 不能为空"));
+        return Err(format!("{field} required"));
     }
     if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
-        return Err(format!("{field} 必须以 http:// 或 https:// 开头"));
+        return Err(format!("{field} must start with http:// or https://"));
     }
     Ok(())
 }
@@ -417,20 +413,18 @@ pub fn normalize_hotkey(spec: &str) -> Result<String, String> {
             "WIN" | "SUPER" | "META" => has_win = true,
             _ => {
                 if key.is_some() {
-                    return Err(format!("热键包含多个主键: {spec}"));
+                    return Err(format!("Multiple keys in hotkey: {spec}"));
                 }
                 let canonical =
-                    canonical_key(&upper).ok_or_else(|| format!("无法识别的按键: {part}"))?;
+                    canonical_key(&upper).ok_or_else(|| format!("Unknown key: {part}"))?;
                 key = Some(canonical);
             }
         }
     }
 
-    let key = key.ok_or_else(|| format!("热键缺少主键: {spec}"))?;
+    let key = key.ok_or_else(|| format!("Missing key in hotkey: {spec}"))?;
     if !has_ctrl && !has_alt && !has_shift && !has_win {
-        return Err(format!(
-            "热键至少需要一个修饰键 (Ctrl/Alt/Shift/Win): {spec}"
-        ));
+        return Err(format!("Need modifier (Ctrl/Alt/Shift/Win): {spec}"));
     }
 
     let mut parts = Vec::with_capacity(5);

@@ -282,7 +282,7 @@ pub fn test_connection(cfg: &Config) -> Result<(u128, String), String> {
     }
     let text = output.into_inner().trim().to_string();
     if text.is_empty() {
-        return Err("连接成功但未返回译文内容".to_string());
+        return Err("Empty response".to_string());
     }
     Ok((started.elapsed().as_millis(), text))
 }
@@ -302,7 +302,7 @@ pub fn ollama_tags_url(endpoint: &str) -> Option<String> {
 
 pub fn fetch_ollama_models(endpoint: &str) -> Result<Vec<String>, String> {
     let url = ollama_tags_url(endpoint)
-        .ok_or_else(|| "无效的本地服务地址".to_string())?;
+        .ok_or_else(|| "Invalid local URL".to_string())?;
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(3))
         .timeout_read(Duration::from_secs(5))
@@ -310,12 +310,12 @@ pub fn fetch_ollama_models(endpoint: &str) -> Result<Vec<String>, String> {
     let resp = agent
         .get(&url)
         .call()
-        .map_err(|e| format!("未能连接到 Ollama ({url}): {e}"))?;
+        .map_err(|e| format!("Ollama unreachable ({url}): {e}"))?;
     let raw = resp
         .into_string()
-        .map_err(|e| format!("读取模型列表失败: {e}"))?;
+        .map_err(|e| format!("Read models failed: {e}"))?;
     let val: Value =
-        serde_json::from_str(&raw).map_err(|e| format!("解析 Ollama 响应失败: {e}"))?;
+        serde_json::from_str(&raw).map_err(|e| format!("Invalid Ollama JSON: {e}"))?;
     let mut names = Vec::new();
     if let Some(arr) = val.get("models").and_then(|v| v.as_array()) {
         for item in arr {
@@ -383,7 +383,7 @@ fn new_agent(proxy_url: Option<&str>) -> Result<ureq::Agent, String> {
         .timeout_read(Duration::from_secs(60))
         .timeout_write(Duration::from_secs(15));
     if let Some(p) = proxy_url {
-        let proxy = ureq::Proxy::new(p).map_err(|e| format!("代理地址无效 ({p}): {e}"))?;
+        let proxy = ureq::Proxy::new(p).map_err(|e| format!("Invalid proxy ({p}): {e}"))?;
         builder = builder.proxy(proxy);
     }
     Ok(builder.build())
@@ -469,7 +469,7 @@ fn translate_openai_target(
             return Err(format!("HTTP {code}: {}", shorten(&detail, 200)));
         }
         Err(ureq::Error::Transport(t)) => {
-            return Err(format!("网络错误: {t}"));
+            return Err(format!("Network error: {t}"));
         }
     };
 
@@ -480,7 +480,7 @@ fn translate_openai_target(
             if is_stale(my_gen, active_gen) {
                 return Ok(());
             }
-            let line = line_res.map_err(|e| format!("读取响应流失败: {e}"))?;
+            let line = line_res.map_err(|e| format!("Stream read failed: {e}"))?;
             match parse_sse_line(&line) {
                 SseParsed::Ignore => continue,
                 SseParsed::Done => break,
@@ -497,8 +497,8 @@ fn translate_openai_target(
 
     let raw = resp
         .into_string()
-        .map_err(|e| format!("读取响应失败: {e}"))?;
-    let val: Value = serde_json::from_str(&raw).map_err(|e| format!("响应不是有效 JSON: {e}"))?;
+        .map_err(|e| format!("Read failed: {e}"))?;
+    let val: Value = serde_json::from_str(&raw).map_err(|e| format!("Invalid JSON: {e}"))?;
     if let Some(content) = extract_json_path(&val, "choices.0.message.content")
         .or_else(|| extract_json_path(&val, "choices.0.delta.content"))
     {
@@ -508,7 +508,7 @@ fn translate_openai_target(
         });
         Ok(())
     } else {
-        Err(format!("未找到译文字段: {}", shorten(&raw, 200)))
+        Err(format!("Missing output field: {}", shorten(&raw, 200)))
     }
 }
 
@@ -553,14 +553,14 @@ fn translate_http(
             return Err(format!("HTTP {code}: {}", shorten(&detail, 200)));
         }
         Err(ureq::Error::Transport(t)) => {
-            return Err(format!("网络错误: {t}"));
+            return Err(format!("Network error: {t}"));
         }
     };
 
     let raw = resp
         .into_string()
-        .map_err(|e| format!("读取响应失败: {e}"))?;
-    let val: Value = serde_json::from_str(&raw).map_err(|e| format!("响应不是有效 JSON: {e}"))?;
+        .map_err(|e| format!("Read failed: {e}"))?;
+    let val: Value = serde_json::from_str(&raw).map_err(|e| format!("Invalid JSON: {e}"))?;
     let translated = extract_json_path(&val, &cfg.http.response_json_path).ok_or_else(|| {
         format!(
             "响应中未找到路径 {}: {}",
