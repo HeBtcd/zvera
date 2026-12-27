@@ -12,13 +12,14 @@ use crate::glass::{
     choose_glass_dark, icon_book, icon_brand_mark, icon_check, icon_close, icon_copy,
     icon_external, icon_eye, icon_mark_themed, icon_pin, icon_refresh, icon_search,
     icon_sliders, icon_sparkles, icon_star, icon_volume, icon_wrench, pill_shader,
-    GlassLevels, RESTING_AIM,};
+    GlassLevels,};
 use crate::hooks::{start_hooks, HookEvent, HookShared};
 use crate::layout::{compute_popup_rect, grow_height_downward, Bounds, POPUP_SHADOW_INSET};
 use crate::local_llm::{
     detect_local_backend, probe_local_llm, start_local_llm, stop_local_llm, DetectedLocal,
     LocalLlmState,};
 use crate::motion::{AimSpring, BoundsSpring};
+use crate::stage_contract;
 use crate::ocr::{capture_and_ocr_region, capture_region_hash, recognize_bgra_owned};
 use crate::translator::{
     classify_query, fetch_ollama_models, is_local_url, parse_dict_result, prewarm_tts,
@@ -64,27 +65,47 @@ fn mk_shadows(specs: &[(f32, f32, f32, u32)]) -> Vec<BoxShadow> {
             inset: false,})
         .collect()}
 fn card_shadows(dark: bool) -> Vec<BoxShadow> {
+    if stage_contract::current().no_shadow {
+        return Vec::new();
+    }
     if dark {
         mk_shadows(&[(1.0, 2.0, 0.0, 0x0000_0042), (6.0, 14.0, -3.0, 0x0000_0048), (12.0, 24.0, -6.0, 0x0000_004E)])
     } else {
         mk_shadows(&[(1.0, 2.0, 0.0, 0x1818_1B0D), (6.0, 14.0, -3.0, 0x1818_1B14), (10.0, 22.0, -6.0, 0x1818_1B18)])}}
 fn pill_shadows(dark: bool) -> Vec<BoxShadow> {
+    if stage_contract::current().no_shadow {
+        return Vec::new();
+    }
     if dark {
         mk_shadows(&[(1.0, 2.0, 0.0, 0x0000_0040), (5.0, 12.0, -2.0, 0x0000_0046)])
     } else {
         mk_shadows(&[(1.0, 2.0, 0.0, 0x1818_1B0F), (4.0, 10.0, -2.0, 0x1818_1B16)])}}
 fn bind_window_bounds(win: WindowRef, bsig: Signal<Option<Bounds>>, inset: i32) {
+    let scale = stage_contract::current().ui_scale;
     effect(move || {
         if let Some(b) = bsig.get() {
-            let f = b.expand(inset);
+            let f = stage_contract::scaled_frame(b, inset, scale);
             win.set_bounds(WindowFrame {
                 x: Some(px(f.left as f32)), y: Some(px(f.top as f32)), width: Some(px(f.width() as f32)), height: Some(px(f.height() as f32)),
                 animated: Some(false),});}});}
 fn apply_win_bounds(win: &WindowRef, b: Bounds, inset: i32) {
-    let f = b.expand(inset);
+    let f = stage_contract::scaled_frame(b, inset, stage_contract::current().ui_scale);
     win.set_bounds(WindowFrame {
         x: Some(px(f.left as f32)), y: Some(px(f.top as f32)), width: Some(px(f.width() as f32)), height: Some(px(f.height() as f32)),
         animated: Some(false),});}
+fn scale_overlay_root(child: impl IntoElement, bsig: Signal<Option<Bounds>>, inset: i32, fallback: (f32, f32), fixed_h: Option<f32>) -> impl IntoElement {
+    let scale = stage_contract::current().ui_scale;
+    if !stage_contract::is_scaled(scale) {
+        return child.into_element();
+    }
+    view().flex_1().items_center().justify_center()
+        .child(
+            view()
+                .w(move || px(bsig.get().map(|b| b.expand(inset).width() as f32).unwrap_or(fallback.0)))
+                .h(move || px(fixed_h.unwrap_or_else(|| bsig.get().map(|b| b.expand(inset).height() as f32).unwrap_or(fallback.1))))
+                .scale(scale)
+                .child(child))
+        .into_element()}
 fn bind_window_bounds_smooth(win: WindowRef, bsig: Signal<Option<Bounds>>, open: impl Fn() -> bool + 'static, inset: i32) {
     let state = Rc::new(RefCell::new((BoundsSpring::new(), false, Option::<Bounds>::None)));
     effect(move || {
@@ -138,14 +159,14 @@ fn bind_window_bounds_smooth(win: WindowRef, bsig: Signal<Option<Bounds>>, open:
                     if stopped {
                         break;}}});}});}
 fn make_aim_driver(out: Signal<[f32; 4]>, reset_open: Option<Signal<bool>>) -> Rc<dyn Fn([f32; 4])> {
-    let state = Rc::new(RefCell::new((AimSpring::new(RESTING_AIM), false)));
+    let state = Rc::new(RefCell::new((AimSpring::new(stage_contract::resting_aim()), false)));
     if let Some(open_sig) = reset_open {
         let st_r = state.clone();
         effect(move || {
             let _ = open_sig.get();
             let mut st = st_r.borrow_mut();
             st.1 = false;
-            let snapped = st.0.snap(RESTING_AIM);
+            let snapped = st.0.snap(stage_contract::resting_aim());
             drop(st);
             out.set(snapped);});}
     Rc::new(move |next_aim: [f32; 4]| {
@@ -346,7 +367,7 @@ impl PopupState {
             source: signal(String::new()), context: signal(String::new()), result: signal(String::new()),
             dict_entry: signal(None), pinned: signal(false), starred: signal(false), copied: signal(false),
             glass_dark: signal(true), bounds: signal(None), target_h: signal(96.0), backdrop: signal(None),
-            light_aim: signal(RESTING_AIM), skeleton_lines: signal(2), pulse_gen: signal(0),}}
+            light_aim: signal(stage_contract::resting_aim()), skeleton_lines: signal(2), pulse_gen: signal(0),}}
     pub fn bump_pulse(&self) {
         self.pulse_gen.update(|v| *v = v.wrapping_add(1));}
     pub fn reset_for_query(&self, src: String, ctx: String, mode: TranslateMode, skel: u8, init_h: i32, dict_hit: Option<DictEntry>) {
@@ -354,7 +375,7 @@ impl PopupState {
         self.context.set(ctx);
         self.mode.set(mode);
         self.copied.set(false);
-        self.light_aim.set(RESTING_AIM);
+        self.light_aim.set(stage_contract::resting_aim());
         self.skeleton_lines.set(skel);
         self.target_h.set(init_h as f32);
         if let Some(d) = dict_hit {
@@ -423,7 +444,7 @@ impl DirectInputState {
     pub fn new() -> Self {
         Self {
             open: signal(false), query: signal(String::new()), result: signal(String::new()), dict_entry: signal(None), status: signal(PopupStatus::Hidden), bounds: signal(None),
-            glass_dark: signal(true), copied: signal(false), backdrop: signal(None), light_aim: signal(RESTING_AIM),}}}
+            glass_dark: signal(true), copied: signal(false), backdrop: signal(None), light_aim: signal(stage_contract::resting_aim()),}}}
 #[derive(Clone, Copy)]
 pub(crate) struct LiveOcrState {
     pub open: Signal<bool>,
@@ -678,7 +699,8 @@ impl AppCtx {
         self.popup.backdrop.set(backdrop);
         self.popup.bounds.set(Some(rect));
         self.popup.starred.set(contains_word(&self.vocab_entries.get_untracked(), &text));
-        self.hook_shared.set_popup_rect(rect.left, rect.top, rect.right, rect.bottom);
+        let hook_rect = stage_contract::scaled_card_bounds(rect, stage_contract::current().ui_scale);
+        self.hook_shared.set_popup_rect(hook_rect.left, hook_rect.top, hook_rect.right, hook_rect.bottom);
         self.hook_shared.popup_open.store(true, Ordering::Release);
         self.popup.open.set(true);
         let g = self.active_gen.fetch_add(1, Ordering::AcqRel) + 1;
@@ -863,7 +885,7 @@ pub fn App() -> impl IntoElement {
                             let cur = ((pt.x as f32 / scale).round() as i32, (pt.y as f32 / scale).round() as i32);
                             let probe = compute_popup_rect(anchor, cur, work, (420, 120));
                             let cap_rect = Bounds { left: probe.left, top: probe.top, right: probe.right, bottom: (probe.top + 260).min(work.bottom) };
-                            let backdrop = capture_screen_rect(cap_rect, scale);
+                            let backdrop = capture_screen_rect(stage_contract::scaled_card_bounds(cap_rect, stage_contract::current().ui_scale), scale);
                             let _ = tx.send(UiEvent::SelectionReady { gen: g, fact, mode, work, scale, backdrop });});}
                     UiEvent::SelectionReady { gen, fact, mode, work, scale, backdrop } => {
                         if gen != c.extract_gen.load(Ordering::Acquire) { continue; }
@@ -938,12 +960,12 @@ pub fn App() -> impl IntoElement {
                             let x = work.left + (work.width() - w) / 2;
                             let y = work.top + (work.height() / 5).max(72);
                             let rect = Bounds { left: x, top: y, right: x + w, bottom: y + 60 };
-                            let backdrop = capture_screen_rect(Bounds { left: x, top: y, right: x + w, bottom: y + 220 }, scale);
+                            let backdrop = capture_screen_rect(stage_contract::scaled_card_bounds(Bounds { left: x, top: y, right: x + w, bottom: y + 220 }, stage_contract::current().ui_scale), scale);
                             let sys_dark = dark();
                             let gd = backdrop.as_ref().map(|b| choose_glass_dark(b.levels, sys_dark)).unwrap_or(sys_dark);
                             c.direct.bounds.set(Some(rect));
                             c.direct.backdrop.set(backdrop);
-                            c.direct.light_aim.set(RESTING_AIM);
+                            c.direct.light_aim.set(stage_contract::resting_aim());
                             c.direct.glass_dark.set(gd);
                             c.direct.open.set(true);}}
                     UiEvent::DirectSubmit(raw) => {
@@ -1247,16 +1269,17 @@ fn build_settings_window(ctx: &AppCtx) -> impl IntoElement {
                                 Err(e) => c_exp.vocab_status.set(single_line(&e)),}}),})}})})}
 fn build_popup_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
+    let ui_scale = stage_contract::current().ui_scale;
     desktop::window()
         .id("popup").title("zvera-popup").kind(WindowKind::Popup)
-        .default_size(size(px(508.0), px(208.0)))
+        .default_size(size(px(508.0 * ui_scale), px(208.0 * ui_scale)))
         .attributes(floating_attrs(false, true))
         .open(ctx.popup.open)
         .content(move || {
             let pop_open = c.popup.open;
             bind_window_bounds_smooth(desktop::current_window(), c.popup.bounds, move || pop_open.get(), POPUP_SHADOW_INSET);
             let (c1, c2, c3, c4, c5, c6) = (c.clone(), c.clone(), c.clone(), c.clone(), c.clone(), c.clone());
-            render_popup_card(
+            let body = render_popup_card(
                 c.popup,
                 PopupActions {
                     on_speak: Rc::new(move || speak_text(&c1.popup.source.get_untracked())),
@@ -1282,12 +1305,14 @@ fn build_popup_window(ctx: &AppCtx) -> impl IntoElement {
                         let next = !c5.popup.pinned.get_untracked();
                         c5.popup.pinned.set(next);
                         c5.hook_shared.popup_pinned.store(next, Ordering::Release);}),
-                    on_close: Rc::new(move || c6.hide_popup()),},)})}
+                    on_close: Rc::new(move || c6.hide_popup()),},);
+            scale_overlay_root(body, c.popup.bounds, POPUP_SHADOW_INSET, (508.0, 208.0), None)})}
 fn build_direct_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
+    let ui_scale = stage_contract::current().ui_scale;
     desktop::window()
         .id("direct-input").title("zvera-direct-input").kind(WindowKind::Popup)
-        .default_size(size(px(548.0), px(328.0)))
+        .default_size(size(px(548.0 * ui_scale), px(328.0 * ui_scale)))
         .attributes(floating_attrs(true, true))
         .open(ctx.direct.open)
         .on_open_change(move |ev| {
@@ -1297,17 +1322,20 @@ fn build_direct_window(ctx: &AppCtx) -> impl IntoElement {
             move || {
                 let win = desktop::current_window();
                 let bsig = c.direct.bounds;
+                let s = stage_contract::current().ui_scale;
                 effect(move || {
                     if let Some(b) = bsig.get() {
-                        let f = b.expand(POPUP_SHADOW_INSET);
+                        let base_h = (452.0 - (POPUP_SHADOW_INSET * 2) as f32).max(60.0) as i32;
+                        let fixed = Bounds { left: b.left, top: b.top, right: b.right, bottom: b.top + base_h };
+                        let f = stage_contract::scaled_frame(fixed, POPUP_SHADOW_INSET, s);
                         win.set_bounds(WindowFrame {
-                            x: Some(px(f.left as f32)), y: Some(px(f.top as f32)), width: Some(px(f.width() as f32)), height: Some(px(452.0)),
+                            x: Some(px(f.left as f32)), y: Some(px(f.top as f32)), width: Some(px(f.width() as f32)), height: Some(px(f.height() as f32)),
                             animated: Some(false),});}});
                 let c_sub = c.clone();
                 let c_spk = c.clone();
                 let c_cp = c.clone();
                 let c_cls = c.clone();
-                render_direct_input_card(c.direct, move |s| {
+                let body = render_direct_input_card(c.direct, move |s| {
                     c_sub.direct.query.set(s.to_string());
                     c_sub.direct.copied.set(false);
                     if let Some(d) = dict::lookup(s) {
@@ -1324,12 +1352,14 @@ fn build_direct_window(ctx: &AppCtx) -> impl IntoElement {
                 }, move || speak_text(&c_spk.direct.query.get_untracked()), move || {
                     write_clipboard_cmd(&c_cp.direct.result.get_untracked());
                     c_cp.direct.copied.set(true);
-                }, move || c.direct.open.set(false))}})}
+                }, move || c.direct.open.set(false));
+                scale_overlay_root(body, c.direct.bounds, POPUP_SHADOW_INSET, (548.0, 452.0), Some(452.0))}})}
 fn build_live_ocr_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
+    let ui_scale = stage_contract::current().ui_scale;
     desktop::window()
         .id("live-ocr").title("zvera-live-ocr").kind(WindowKind::Popup)
-        .default_size(size(px(508.0), px(172.0)))
+        .default_size(size(px(508.0 * ui_scale), px(172.0 * ui_scale)))
         .attributes(floating_attrs(false, true))
         .open(ctx.live_ocr.open)
         .content(move || {
@@ -1337,7 +1367,7 @@ fn build_live_ocr_window(ctx: &AppCtx) -> impl IntoElement {
             let c_close = c.clone();
             let dark = move || c.live_ocr.glass_dark.get();
             let m = motion().entering(card_enter_spec(6.0, 0.94));
-            view().flex_1().p(px(POPUP_SHADOW_INSET as f32)).bind_motion(&m)
+            let body = view().flex_1().p(px(POPUP_SHADOW_INSET as f32)).bind_motion(&m)
                 .child(
                     view().w_full()
                         .min_h(px(64.0))
@@ -1359,20 +1389,23 @@ fn build_live_ocr_window(ctx: &AppCtx) -> impl IntoElement {
                                         .child(ui_t("Live", 11.0, 580, move || if dark() { Color(0xEFEF_F1AA) } else { Color(0x1818_1B99) })),)
                                 .child(popup_icon_btn("Close", move || icon_close(if dark() { "#A1A1AA" } else { "#71717A" }), move || {
                                     let _ = c_close.tx.send(UiEvent::LiveOcrStop);})),)
-                        .child(ui_t(move || c.live_ocr.text.get(), 13.5, 450, move || if dark() { Color(0xEFEF_F1FF) } else { Color(0x1818_1BFF) })),)})}
+                        .child(ui_t(move || c.live_ocr.text.get(), 13.5, 450, move || if dark() { Color(0xEFEF_F1FF) } else { Color(0x1818_1BFF) })),);
+            scale_overlay_root(body, c.live_ocr.bounds, POPUP_SHADOW_INSET, (508.0, 172.0), None)})}
 fn build_bubble_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
+    let ui_scale = stage_contract::current().ui_scale;
     let outer = (BUBBLE_SIZE + BUBBLE_SHADOW_INSET * 2) as f32;
     desktop::window()
         .id("bubble").title("zvera-bubble").kind(WindowKind::Popup)
-        .default_size(size(px(outer), px(outer)))
+        .default_size(size(px(outer * ui_scale), px(outer * ui_scale)))
         .attributes(floating_attrs(false, true))
         .open(ctx.bubble.open)
         .content(move || {
             bind_window_bounds(desktop::current_window(), c.bubble.bounds, BUBBLE_SHADOW_INSET);
             let tx = c.tx.clone();
-            view().flex_1().items_center().justify_center().child(render_bubble_pill(c.bubble.glass_dark, move || {
-                let _ = tx.send(UiEvent::BubbleClicked);}))})}
+            let body = view().flex_1().items_center().justify_center().child(render_bubble_pill(c.bubble.glass_dark, move || {
+                let _ = tx.send(UiEvent::BubbleClicked);}));
+            scale_overlay_root(body, c.bubble.bounds, BUBBLE_SHADOW_INSET, (outer, outer), None)})}
 fn build_ocr_overlay_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
     let c_close = ctx.clone();
@@ -1436,11 +1469,12 @@ fn build_ocr_overlay_window(ctx: &AppCtx) -> impl IntoElement {
                             .rounded(px(4.0))},))})}
 fn build_rewrite_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
+    let ui_scale = stage_contract::current().ui_scale;
     let ow = (REWRITE_ORB_SIZE + REWRITE_PILL_SHADOW_INSET * 2) as f32;
     let oh = (REWRITE_PILL_H + REWRITE_PILL_SHADOW_INSET * 2) as f32;
     desktop::window()
         .id("rewrite-pill").title("zvera-rewrite-pill").kind(WindowKind::Popup)
-        .default_size(size(px(ow), px(oh)))
+        .default_size(size(px(ow * ui_scale), px(oh * ui_scale)))
         .attributes(floating_attrs(false, true))
         .open(move || c.rewrite.fsm.get() != RewritePillFsm::Hidden)
         .content({
@@ -1448,9 +1482,10 @@ fn build_rewrite_window(ctx: &AppCtx) -> impl IntoElement {
             move || {
                 let rw_fsm = c.rewrite.fsm;
                 bind_window_bounds_smooth(desktop::current_window(), c.rewrite.bounds, move || rw_fsm.get() != RewritePillFsm::Hidden, REWRITE_PILL_SHADOW_INSET);
-                view().flex_1().p(px(REWRITE_PILL_SHADOW_INSET as f32))
+                let body = view().flex_1().p(px(REWRITE_PILL_SHADOW_INSET as f32))
                     .items_center().justify_center()
-                    .child(render_rewrite_pill(c.rewrite.fsm, c.rewrite.message, c.rewrite.glass_dark))}})}
+                    .child(render_rewrite_pill(c.rewrite.fsm, c.rewrite.message, c.rewrite.glass_dark));
+                scale_overlay_root(body, c.rewrite.bounds, REWRITE_PILL_SHADOW_INSET, (ow, oh), None)}})}
 pub(crate) fn render_rewrite_pill(fsm: Signal<RewritePillFsm>, message: Signal<String>, glass_dark: Signal<bool>) -> impl IntoElement {
     let dark = move || glass_dark.get();
     let is_err = move || fsm.get() == RewritePillFsm::Err;
@@ -2009,7 +2044,7 @@ fn vocab_pane(
                             .child(popup_icon_btn("Speak", move || icon_volume(current_theme().ink_muted_hex), move || os(w2.clone())))
                             .child(popup_icon_btn("Delete", move || icon_close(current_theme().ink_muted_hex), move || od(id2.clone()))),)})),)}
 fn live_glass_preview() -> impl IntoElement {
-    let aim = signal(RESTING_AIM);
+    let aim = signal(stage_contract::resting_aim());
     let drive_aim = make_aim_driver(aim, None);
     let energy = animated_value(0.0);
     let card_fg = view()
@@ -2123,8 +2158,8 @@ pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> imp
             .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true)))
             .on_mouse_move(on_move)
             .child(image(move || state.backdrop.get().map(|c| c.image).unwrap_or_else(|| ImageSrc::rgba(1, 1, vec![0, 0, 0, 0])))
-                .w(move || px(state.backdrop.get().map(|c| c.logical_width).unwrap_or(420.0)))
-                .h(move || px(state.backdrop.get().map(|c| c.logical_height).unwrap_or(260.0)))
+                .w(move || px(state.backdrop.get().map(|c| c.logical_width / stage_contract::current().ui_scale).unwrap_or(420.0)))
+                .h(move || px(state.backdrop.get().map(|c| c.logical_height / stage_contract::current().ui_scale).unwrap_or(260.0)))
                 .absolute().top(px(0.0)).left(px(0.0)).pointer_events(PointerEvents::None))
             .child(shader().source(s)
                 .uniform("params", move || u().params).uniform("tone", move || u().tone)
@@ -2246,8 +2281,8 @@ pub(crate) fn render_direct_input_card(
             .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true)))
             .on_mouse_move(on_move)
             .child(image(move || state.backdrop.get().map(|c| c.image).unwrap_or_else(|| ImageSrc::rgba(1, 1, vec![0, 0, 0, 0])))
-                .w(move || px(state.backdrop.get().map(|c| c.logical_width).unwrap_or(460.0)))
-                .h(move || px(state.backdrop.get().map(|c| c.logical_height).unwrap_or(220.0)))
+                .w(move || px(state.backdrop.get().map(|c| c.logical_width / stage_contract::current().ui_scale).unwrap_or(460.0)))
+                .h(move || px(state.backdrop.get().map(|c| c.logical_height / stage_contract::current().ui_scale).unwrap_or(220.0)))
                 .absolute().top(px(0.0)).left(px(0.0)).pointer_events(PointerEvents::None))
             .child(shader().source(s)
                 .uniform("params", move || u().params).uniform("tone", move || u().tone)
