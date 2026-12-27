@@ -1,0 +1,11 @@
+PackageIdentifier: HeBtcd.zvera
+PackageVersion: 0.2.0
+Installers:
+  - Architecture: x64
+    InstallerType: portable
+    InstallerUrl: https://github.com/HeBtcd/zvera/releases/download/v0.2.0/zvera.exe
+    InstallerSha256: REPLACE_WITH_RELEASE_SHA256
+    Commands:
+      - zvera
+ManifestType: installer
+ManifestVersion: 1.6.0

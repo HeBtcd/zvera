@@ -1,5 +1,7 @@
 hotkey = "Alt+Q"
+input_hotkey = "Alt+D"
 ocr_hotkey = "Alt+W"
+live_ocr_hotkey = "Alt+Shift+W"
 deep_hotkey = "Alt+Shift+Q"
 rewrite_hotkey = "Alt+E"
 drag_select = false

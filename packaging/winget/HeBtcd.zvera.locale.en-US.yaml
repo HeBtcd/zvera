@@ -1,0 +1,18 @@
+PackageIdentifier: HeBtcd.zvera
+PackageVersion: 0.2.0
+PackageLocale: en-US
+Publisher: HeBtcd
+PackageName: zvera
+PackageUrl: https://github.com/HeBtcd/zvera
+License: MIT
+LicenseUrl: https://github.com/HeBtcd/zvera/blob/main/LICENSE
+ShortDescription: Native Windows Rust selection translator, WinRT OCR, offline dictionary, and in-place rewriter with a WGSL liquid glass overlay.
+Tags:
+  - translator
+  - dictionary
+  - ocr
+  - rust
+  - windows
+  - llm
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

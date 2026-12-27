@@ -4,26 +4,29 @@
 
 # zvera
 
-Native Windows selection translator, WinRT OCR capture, and in-place text rewriter in pure Rust — no WebView, zero focus steal, standalone WGSL liquid glass overlay, offline with Ollama or `llama-server` and online with OpenAI, DeepSeek, Gemini, or DeepL.
+Native Windows selection translator, WinRT OCR capture, and in-place rewriter in pure Rust — no WebView, zero focus steal, standalone WGSL liquid glass overlay, instant 58k-word offline EN↔ZH dictionary, zero-API-key fallback, and native SAPI speech.
 
-- **Zero-focus overlay**: Standalone WGSL liquid glass shader (`0%` idle GPU) on `nsh` 0.11 and Win32
-- **UIA-first capture**: Reads selections via UI Automation without polluting clipboard history
-- **Local & cloud LLMs**: Streaming OpenAI-compatible APIs, Ollama, `llama-server`, and custom HTTP JSON templates
-- **OCR & vocabulary**: Screen-region Windows WinRT OCR and one-click Anki `.tsv` export
+- **Instant offline dictionary**: 58,150 ECDICT entries (IPA, POS senses, lemma redirects, word forms) embedded in 1.45 MB
+- **Zero-key & local/cloud LLMs**: Free GTX fallback out of the box, streaming OpenAI-compatible APIs, Ollama, `llama-server`, and custom HTTP JSON
+- **UIA-first & PDF reflow**: Reads selections without polluting clipboard history and automatically joins wrapped/hyphenated lines
+- **Live OCR & native TTS**: Persistent WinRT OCR with frame-hash gating (`0%` idle GPU) and in-process COM `ISpVoice` speech
 
 | Hotkey | Action |
 | --- | --- |
 | `Alt+Q` | Translate selection |
+| `Alt+D` | Direct input bar |
 | `Alt+Shift+Q` | Deep translation |
 | `Alt+E` | Rewrite selection in place |
 | `Alt+W` | Screen OCR + translate |
+| `Alt+Shift+W` | Pinned live-region OCR lens |
 | `Esc` | Dismiss |
 
-## Build
+## Build & Bench
 
 ```powershell
 cargo build --release
 .\target\release\zvera.exe --check-config .\config.example.toml
+.\target\release\zvera.exe --bench
 ```
 
-[Config](config.example.toml) · [Allo](https://allo.joshpuckett.me/) · [MIT](LICENSE)
+[Config](config.example.toml) · [Allo](https://allo.joshpuckett.me/) · [ECDICT](https://github.com/skywind3000/ECDICT) · [MIT](LICENSE)

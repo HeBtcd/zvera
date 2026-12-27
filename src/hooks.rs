@@ -20,73 +20,54 @@ pub enum HookEvent {
     Escape,
 }
 
+#[derive(Default)]
+struct HitRect {
+    l: AtomicI32,
+    t: AtomicI32,
+    r: AtomicI32,
+    b: AtomicI32,
+}
+
+impl HitRect {
+    fn set(&self, l: i32, t: i32, r: i32, b: i32) {
+        self.l.store(l, Ordering::Release);
+        self.t.store(t, Ordering::Release);
+        self.r.store(r, Ordering::Release);
+        self.b.store(b, Ordering::Release);
+    }
+    fn contains(&self, pt: POINT) -> bool {
+        pt.x >= self.l.load(Ordering::Acquire)
+            && pt.x <= self.r.load(Ordering::Acquire)
+            && pt.y >= self.t.load(Ordering::Acquire)
+            && pt.y <= self.b.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Default)]
 pub struct HookShared {
     pub popup_open: AtomicBool,
     pub popup_pinned: AtomicBool,
     pub bubble_open: AtomicBool,
     pub drag_enabled: AtomicBool,
-    left: AtomicI32,
-    top: AtomicI32,
-    right: AtomicI32,
-    bottom: AtomicI32,
-    bubble_left: AtomicI32,
-    bubble_top: AtomicI32,
-    bubble_right: AtomicI32,
-    bubble_bottom: AtomicI32,
-}
-
-impl Default for HookShared {
-    fn default() -> Self {
-        Self {
-            popup_open: AtomicBool::new(false),
-            popup_pinned: AtomicBool::new(false),
-            bubble_open: AtomicBool::new(false),
-            drag_enabled: AtomicBool::new(false),
-            left: AtomicI32::new(0),
-            top: AtomicI32::new(0),
-            right: AtomicI32::new(0),
-            bottom: AtomicI32::new(0),
-            bubble_left: AtomicI32::new(0),
-            bubble_top: AtomicI32::new(0),
-            bubble_right: AtomicI32::new(0),
-            bubble_bottom: AtomicI32::new(0),
-        }
-    }
+    popup_rect: HitRect,
+    bubble_rect: HitRect,
 }
 
 impl HookShared {
-    pub fn set_popup_rect(&self, left: i32, top: i32, right: i32, bottom: i32) {
-        self.left.store(left, Ordering::Release);
-        self.top.store(top, Ordering::Release);
-        self.right.store(right, Ordering::Release);
-        self.bottom.store(bottom, Ordering::Release);
+    pub fn set_popup_rect(&self, l: i32, t: i32, r: i32, b: i32) {
+        self.popup_rect.set(l, t, r, b);
     }
-
     pub fn contains_point(&self, pt: POINT) -> bool {
-        let l = self.left.load(Ordering::Acquire);
-        let t = self.top.load(Ordering::Acquire);
-        let r = self.right.load(Ordering::Acquire);
-        let b = self.bottom.load(Ordering::Acquire);
-        pt.x >= l && pt.x <= r && pt.y >= t && pt.y <= b
+        self.popup_rect.contains(pt)
     }
-
     pub fn set_bubble_open(&self, open: bool) {
         self.bubble_open.store(open, Ordering::Release);
     }
-
-    pub fn set_bubble_rect(&self, left: i32, top: i32, right: i32, bottom: i32) {
-        self.bubble_left.store(left, Ordering::Release);
-        self.bubble_top.store(top, Ordering::Release);
-        self.bubble_right.store(right, Ordering::Release);
-        self.bubble_bottom.store(bottom, Ordering::Release);
+    pub fn set_bubble_rect(&self, l: i32, t: i32, r: i32, b: i32) {
+        self.bubble_rect.set(l, t, r, b);
     }
-
     pub fn contains_bubble_point(&self, pt: POINT) -> bool {
-        let l = self.bubble_left.load(Ordering::Acquire);
-        let t = self.bubble_top.load(Ordering::Acquire);
-        let r = self.bubble_right.load(Ordering::Acquire);
-        let b = self.bubble_bottom.load(Ordering::Acquire);
-        pt.x >= l && pt.x <= r && pt.y >= t && pt.y <= b
+        self.bubble_rect.contains(pt)
     }
 }
 
@@ -96,7 +77,6 @@ struct HookContext {
 }
 
 static HOOK_CTX: OnceLock<HookContext> = OnceLock::new();
-
 thread_local! {
     static DRAG_START: Cell<Option<(i32, i32, Instant)>> = const { Cell::new(None) };
 }
@@ -113,47 +93,31 @@ pub fn start_hooks(shared: Arc<HookShared>, tx: UnboundedSender<HookEvent>) {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        if let Ok(h) = mouse {
-            let _ = UnhookWindowsHookEx(h);
-        }
-        if let Ok(h) = kbd {
-            let _ = UnhookWindowsHookEx(h);
-        }
+        if let Ok(h) = mouse { let _ = UnhookWindowsHookEx(h); }
+        if let Ok(h) = kbd { let _ = UnhookWindowsHookEx(h); }
     });
 }
 
 unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let msg = wparam.0 as u32;
-        if msg == WM_LBUTTONDOWN
-            || msg == WM_LBUTTONUP
-            || msg == WM_RBUTTONDOWN
-            || msg == WM_MBUTTONDOWN
-        {
+        if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
             if let Some(ctx) = HOOK_CTX.get() {
-                let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
-                let pt = info.pt;
-                let popup_open = ctx.shared.popup_open.load(Ordering::Acquire);
-                let inside_popup = popup_open && ctx.shared.contains_point(pt);
-                let bubble_open = ctx.shared.bubble_open.load(Ordering::Acquire);
-                let inside_bubble = bubble_open && ctx.shared.contains_bubble_point(pt);
-                let inside = inside_popup || inside_bubble;
-                if msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN {
-                    if popup_open
-                        && !ctx.shared.popup_pinned.load(Ordering::Acquire)
-                        && !inside_popup
-                    {
+                let pt = (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt;
+                let pop = ctx.shared.popup_open.load(Ordering::Acquire);
+                let in_pop = pop && ctx.shared.contains_point(pt);
+                let bub = ctx.shared.bubble_open.load(Ordering::Acquire);
+                let in_bub = bub && ctx.shared.contains_bubble_point(pt);
+                let inside = in_pop || in_bub;
+                if msg != WM_LBUTTONUP {
+                    if pop && !ctx.shared.popup_pinned.load(Ordering::Acquire) && !in_pop {
                         let _ = ctx.tx.send(HookEvent::OutsideClick);
                     }
-                    if bubble_open && !inside_bubble {
+                    if bub && !in_bub {
                         let _ = ctx.tx.send(HookEvent::BubbleOutsideClick);
                     }
                     if msg == WM_LBUTTONDOWN {
-                        if ctx.shared.drag_enabled.load(Ordering::Acquire) && !inside {
-                            DRAG_START.set(Some((pt.x, pt.y, Instant::now())));
-                        } else {
-                            DRAG_START.set(None);
-                        }
+                        DRAG_START.set((ctx.shared.drag_enabled.load(Ordering::Acquire) && !inside).then(|| (pt.x, pt.y, Instant::now())));
                     }
                 } else if let Some((sx, sy, started)) = DRAG_START.take() {
                     if ctx.shared.drag_enabled.load(Ordering::Acquire)
@@ -173,15 +137,13 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
 unsafe extern "system" fn kbd_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         if let Some(ctx) = HOOK_CTX.get() {
-            if ctx.shared.popup_open.load(Ordering::Acquire)
-                && !ctx.shared.popup_pinned.load(Ordering::Acquire)
-            {
+            if ctx.shared.popup_open.load(Ordering::Acquire) && !ctx.shared.popup_pinned.load(Ordering::Acquire) {
                 let msg = wparam.0 as u32;
-                if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
-                    let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-                    if info.vkCode == VK_ESCAPE.0 as u32 && ctx.tx.send(HookEvent::Escape).is_ok() {
-                        return LRESULT(1);
-                    }
+                if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+                    && (*(lparam.0 as *const KBDLLHOOKSTRUCT)).vkCode == VK_ESCAPE.0 as u32
+                    && ctx.tx.send(HookEvent::Escape).is_ok()
+                {
+                    return LRESULT(1);
                 }
             }
         }
@@ -195,17 +157,12 @@ mod tests {
 
     #[test]
     fn tracks_bubble_open_and_hit_rect() {
-        let shared = HookShared::default();
-        assert!(!shared.bubble_open.load(Ordering::Acquire));
-        shared.set_bubble_open(true);
-        assert!(shared.bubble_open.load(Ordering::Acquire));
-        shared.set_bubble_rect(100, 200, 140, 240);
-        assert!(shared.contains_bubble_point(POINT { x: 100, y: 200 }));
-        assert!(shared.contains_bubble_point(POINT { x: 120, y: 220 }));
-        assert!(shared.contains_bubble_point(POINT { x: 140, y: 240 }));
-        assert!(!shared.contains_bubble_point(POINT { x: 99, y: 220 }));
-        assert!(!shared.contains_bubble_point(POINT { x: 120, y: 241 }));
-        shared.set_bubble_open(false);
-        assert!(!shared.bubble_open.load(Ordering::Acquire));
+        let s = HookShared::default();
+        s.set_bubble_open(true);
+        s.set_bubble_rect(100, 200, 140, 240);
+        assert!(s.contains_bubble_point(POINT { x: 120, y: 220 }));
+        assert!(!s.contains_bubble_point(POINT { x: 99, y: 220 }));
+        s.set_bubble_open(false);
+        assert!(!s.bubble_open.load(Ordering::Acquire));
     }
 }

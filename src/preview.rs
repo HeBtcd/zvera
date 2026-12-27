@@ -1,24 +1,20 @@
 use crate::backdrop_capture::{synthetic_backdrop_pair, CapturedBackdrop, PreviewBackdrop};
 use crate::config::Config;
-use crate::glass::choose_glass_dark;
-use crate::local_llm::{DetectedLocal, LocalLlmState};
+use crate::dict;
+use crate::local_llm::LocalLlmState;
 use crate::translator::TranslateMode;
 use crate::ui::{
-    register_app_fonts, render_bubble_pill, render_onboarding_body, render_popup_card,
-    render_rewrite_pill, render_settings_body, DraftState, OnboardingMode, OnboardingViewBindings,
-    PopupActions, PopupFsm, PopupState, RewritePillFsm, SettingsTab, SettingsViewBindings,
-    BUBBLE_SIZE, REWRITE_ORB_SIZE, REWRITE_PILL_H, REWRITE_PILL_SHADOW_INSET,
+    register_app_fonts, render_bubble_pill, render_direct_input_card, render_onboarding_body,
+    render_popup_card, render_rewrite_pill, render_settings_body, DirectInputState, DraftState,
+    OnboardingMode, OnboardingViewBindings, PopupActions, PopupState, PopupStatus, RewritePillFsm,
+    SettingsTab, SettingsViewBindings, BUBBLE_SHADOW_INSET, BUBBLE_SIZE, REWRITE_ORB_SIZE,
+    REWRITE_PILL_H, REWRITE_PILL_SHADOW_INSET,
 };
 use crate::vocab::VocabEntry;
-use nsh_core::desktop::{
-    Backdrop, QuitMode, TitleBarControls, TitleBarOptions, TitleBarStyle, WindowAttributes,
-    WindowFrameStyle, WindowKind, WindowLevel, WindowPointerEvents,
-};
+use nsh_core::desktop::{QuitMode, TitleBarControls, TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop;
-use nsh_core::image::rgba_png;
-use nsh_core::platform::Appearance;
 use nsh_core::prelude::*;
-use nsh_core::ResizeMode;
+use nsh_core::Color;
 use nsh_platform_windows::{run_app, AppOptions, AppSource, Limits, Root};
 use std::fs;
 use std::mem::size_of;
@@ -26,7 +22,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::time::Duration;
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -35,34 +30,16 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetWindowTextW, GetWindowThreadProcessId,
+    EnumWindows, GetClientRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
 };
 
 static PREVIEW_DIR: OnceLock<PathBuf> = OnceLock::new();
-
-const STAGE_W: u32 = 500;
-const STAGE_H: u32 = 192;
-const CARD_W: u32 = 420;
-const DICT_CARD_H: u32 = 92;
-const PARA_CARD_H: u32 = 132;
-const CARD_X: u32 = (STAGE_W - CARD_W) / 2;
-const DICT_CARD_Y: u32 = (STAGE_H - DICT_CARD_H) / 2;
-const PARA_CARD_Y: u32 = (STAGE_H - PARA_CARD_H) / 2;
-
-const BUBBLE_STAGE_W: u32 = 160;
-const BUBBLE_STAGE_H: u32 = 120;
-const BUBBLE_X: u32 = (BUBBLE_STAGE_W - BUBBLE_SIZE as u32) / 2;
-const BUBBLE_Y: u32 = (BUBBLE_STAGE_H - BUBBLE_SIZE as u32) / 2;
-
-const PILL_STAGE_W: u32 = 160;
-const PILL_STAGE_H: u32 = 120;
-const PILL_X: u32 = (PILL_STAGE_W - REWRITE_ORB_SIZE as u32) / 2;
-const PILL_Y: u32 = (PILL_STAGE_H - REWRITE_PILL_H as u32) / 2;
+const STAGE_W: u32 = 520;
+const STAGE_H: u32 = 240;
 
 pub fn run_preview(out_dir: PathBuf) -> ExitCode {
     let _ = fs::create_dir_all(&out_dir);
     let _ = PREVIEW_DIR.set(out_dir);
-
     run_app(
         AppSource::Rust(Root::of::<PreviewApp>()),
         AppOptions {
@@ -83,519 +60,207 @@ fn PreviewApp() -> impl IntoElement {
     set_color_scheme(Appearance::Dark);
     register_app_fonts();
 
-    let out_dir = PREVIEW_DIR
-        .get()
-        .cloned()
-        .unwrap_or_else(|| PathBuf::from("."));
-
+    let out_dir = PREVIEW_DIR.get().cloned().unwrap_or_else(|| PathBuf::from("."));
     let cfg = Config::default();
     let draft = DraftState::from_config(&cfg);
-    draft
-        .endpoint
-        .set("http://127.0.0.1:8080/v1/chat/completions".to_string());
+    draft.endpoint.set("http://127.0.0.1:8080/v1/chat/completions".to_string());
     draft.model.set("qwen2.5-3b".to_string());
-    draft.hotkey.set("Alt+Q".to_string());
-    draft.ocr_hotkey.set("Alt+W".to_string());
-    draft.deep_hotkey.set("Alt+Shift+Q".to_string());
-    draft.rewrite_hotkey.set("Alt+E".to_string());
-    draft
-        .deep_endpoint
-        .set("https://api.deepseek.com/v1/chat/completions".to_string());
+    draft.deep_endpoint.set("https://api.deepseek.com/v1/chat/completions".to_string());
     draft.deep_model.set("deepseek-chat".to_string());
-    draft.drag_bubble.set(true);
-    draft.drag_select.set(false);
 
     let settings_tab = signal(SettingsTab::General);
-    let hotkey_status = signal("Alt+Q".to_string());
+    let onboarding_mode = signal(OnboardingMode::Local);
+    let hotkey_status = signal("6 active".to_string());
     let hotkey_err = signal(false);
     let launch_login = signal(true);
     let test_busy = signal(false);
     let saved_flash = signal(false);
     let footer_status = signal(String::new());
     let footer_is_err = signal(false);
-    let ollama_models = signal(vec!["qwen2.5-3b".to_string()]);
-    let ollama_status = signal(String::new());
-    let local_llm_state = signal(LocalLlmState::Running);
-    let local_llm_busy = signal(false);
-    let local_llm_status = signal("127.0.0.1:8080".to_string());
-    let vocab_entries = signal(sample_vocab_entries());
+    let ollama_models = signal(vec!["qwen2.5:3b".to_string(), "qwen2.5:7b".to_string()]);
+    let ollama_status = signal("2".to_string());
+    let local_state = signal(LocalLlmState::Running);
+    let local_busy = signal(false);
+    let local_status = signal("127.0.0.1:8080".to_string());
+    let vocab_entries = signal(vec![
+        VocabEntry { id: "1".into(), word: "serendipity".into(), translation: "n. 偶然发现珍宝的运气".into(), context: "A happy accident.".into(), created_at: 3 },
+        VocabEntry { id: "2".into(), word: "ephemeral".into(), translation: "adj. 短暂的".into(), context: "".into(), created_at: 2 },
+        VocabEntry { id: "3".into(), word: "lucid".into(), translation: "adj. 清晰的".into(), context: "".into(), created_at: 1 },
+    ]);
     let vocab_query = signal(String::new());
     let vocab_status = signal(String::new());
     let vocab_export_flash = signal(false);
+    let copied = signal(false);
 
-    let (light_stage, light_crop) = synthetic_backdrop_pair(
-        PreviewBackdrop::LightArticle,
-        STAGE_W,
-        STAGE_H,
-        CARD_X,
-        DICT_CARD_Y,
-        CARD_W,
-        DICT_CARD_H,
-    );
-    let light_stage_offset_backdrop = CapturedBackdrop {
-        id: 9_001,
-        image: light_stage.image.clone(),
-        levels: light_crop.levels,
-        logical_width: STAGE_W as f32,
-        logical_height: STAGE_H as f32,
-        offset_x: -(CARD_X as f32),
-        offset_y: -(DICT_CARD_Y as f32),
-    };
-    let (dark_stage, dark_crop) = synthetic_backdrop_pair(
-        PreviewBackdrop::DarkIde,
-        STAGE_W,
-        STAGE_H,
-        CARD_X,
-        PARA_CARD_Y,
-        CARD_W,
-        PARA_CARD_H,
-    );
-    let (bubble_stage, _) = synthetic_backdrop_pair(
-        PreviewBackdrop::LightArticle,
-        BUBBLE_STAGE_W,
-        BUBBLE_STAGE_H,
-        BUBBLE_X,
-        BUBBLE_Y,
-        BUBBLE_SIZE as u32,
-        BUBBLE_SIZE as u32,
-    );
-    let (pill_stage, _) = synthetic_backdrop_pair(
-        PreviewBackdrop::LightArticle,
-        PILL_STAGE_W,
-        PILL_STAGE_H,
-        PILL_X,
-        PILL_Y,
-        REWRITE_ORB_SIZE as u32,
-        REWRITE_PILL_H as u32,
-    );
-
-    let stage_bg = signal(light_stage.clone());
-    let bubble_dark = signal(false);
-    let card_h = signal(DICT_CARD_H as f32);
+    let (light_stage, light_crop) = synthetic_backdrop_pair(PreviewBackdrop::LightArticle, STAGE_W, STAGE_H, 50, 40, 420, 140);
+    let (dark_stage, dark_crop) = synthetic_backdrop_pair(PreviewBackdrop::DarkIde, STAGE_W, STAGE_H, 50, 40, 420, 140);
+    let stage_bg = signal(dark_stage.clone());
+    let popup = PopupState::new();
+    let direct = DirectInputState::new();
     let pill_fsm = signal(RewritePillFsm::Done);
-    let pill_message = signal(String::new());
-    let pill_dark = signal(false);
+    let pill_msg = signal(String::new());
+    let pill_dark = signal(true);
 
-    let popup_state = PopupState {
-        fsm: signal(PopupFsm::Ready),
-        mode: signal(TranslateMode::Dictionary),
-        source_badge: signal(None),
-        pinned: signal(false),
-        source: signal("serendipity".to_string()),
-        context: signal("Finding this quiet cafe was pure serendipity.".to_string()),
-        text: signal("n. Happy accident; a fortunate discovery by chance".to_string()),
-        copied: signal(false),
-        starred: signal(true),
-        card_bounds: signal(None),
-        captured_origin: signal(None),
-        skeleton_lines: signal(1),
-        backdrop: signal(Some(light_stage_offset_backdrop.clone())),
-        monitor_backdrop: signal(None),
-        backdrop_offset: signal((0.0, 0.0)),
-        backdrop_levels: signal(None),
-        glass_dark: signal(choose_glass_dark(light_crop.levels, false)),
-    };
+    let onb_open = signal(true);
+    let set_open = signal(false);
+    let pop_open = signal(false);
+    let dir_open = signal(false);
+    let bp_open = signal(false);
 
-    let settings_open = signal(true);
-    let onboarding_open = signal(false);
-    let popup_open = signal(false);
-    let bubble_open = signal(false);
-    let pill_open = signal(false);
+    let serendipity = dict::lookup("serendipity");
+    popup.source.set("serendipity".to_string());
+    popup.dict_entry.set(serendipity.clone());
+    popup.status.set(PopupStatus::Done);
+    popup.mode.set(TranslateMode::Dictionary);
+    popup.glass_dark.set(true);
+    popup.backdrop.set(Some(dark_crop.clone()));
 
-    let ob_draft = DraftState::from_config(&cfg);
-    ob_draft
-        .endpoint
-        .set("http://127.0.0.1:11434/v1/chat/completions".to_string());
-    ob_draft.model.set("qwen2.5:3b".to_string());
-    ob_draft.api_key.set(String::new());
-    ob_draft.hotkey.set("Alt+Q".to_string());
-    ob_draft.ocr_hotkey.set("Alt+W".to_string());
-    ob_draft.rewrite_hotkey.set("Alt+E".to_string());
-    let ob_mode = signal(OnboardingMode::Local);
-    let ob_detected = signal(DetectedLocal::Ollama {
-        endpoint: "http://127.0.0.1:11434/v1/chat/completions".to_string(),
-        models: vec!["qwen2.5:3b".to_string(), "qwen2.5:7b".to_string()],
-    });
-    let ob_footer = signal(String::new());
-    let ob_footer_err = signal(false);
-    let ob_test_busy = signal(false);
-    let ob_ollama_models = signal(vec!["qwen2.5:3b".to_string(), "qwen2.5:7b".to_string()]);
-    let ob_ollama_status = signal(String::new());
-    let ob_cmd_copied = signal(false);
+    direct.query.set("ephemeral".to_string());
+    direct.dict_entry.set(dict::lookup("ephemeral"));
+    direct.status.set(PopupStatus::Done);
+    direct.glass_dark.set(true);
 
-    spawn(async move {
-        sleep_ms(1000).await;
-        settings_tab.set(SettingsTab::Service);
-        sleep_ms(180).await;
-        settings_tab.set(SettingsTab::General);
-        sleep_ms(900).await;
-        capture_own_window(
-            "QT-Preview-Settings",
-            &out_dir.join("settings_dark_general.png"),
-        );
+    {
+        let out_dir = out_dir.clone();
+        let (ls, ds) = (light_stage.clone(), dark_stage.clone());
+        let (lc, dc) = (light_crop.clone(), dark_crop.clone());
+        let ser = serendipity.clone();
+        let d_seq = draft.clone();
+        spawn(async move {
+            sleep_ms(950).await;
+            capture_own_window("pv-onb", &out_dir.join("onboarding_dark_local.png"));
+            onboarding_mode.set(OnboardingMode::Cloud);
+            d_seq.endpoint.set("https://api.deepseek.com/v1/chat/completions".to_string());
+            d_seq.model.set("deepseek-chat".to_string());
+            sleep_ms(260).await;
+            capture_own_window("pv-onb", &out_dir.join("onboarding_dark_cloud.png"));
+            set_color_scheme(Appearance::Light);
+            onboarding_mode.set(OnboardingMode::Local);
+            d_seq.endpoint.set("http://127.0.0.1:8080/v1/chat/completions".to_string());
+            d_seq.model.set("qwen2.5-3b".to_string());
+            sleep_ms(260).await;
+            capture_own_window("pv-onb", &out_dir.join("onboarding_light_local.png"));
 
-        settings_tab.set(SettingsTab::Service);
-        footer_status.set("84\u{00A0}ms".to_string());
-        sleep_ms(1200).await;
-        capture_own_window(
-            "QT-Preview-Settings",
-            &out_dir.join("settings_dark_service.png"),
-        );
+            onb_open.set(false);
+            set_color_scheme(Appearance::Dark);
+            set_open.set(true);
+            sleep_ms(500).await;
+            for (t, name) in [(SettingsTab::General, "settings_dark_general.png"), (SettingsTab::Engine, "settings_dark_engine.png"), (SettingsTab::Vocab, "settings_dark_vocab.png")] {
+                settings_tab.set(t);
+                sleep_ms(300).await;
+                capture_own_window("pv-set", &out_dir.join(name));
+            }
+            set_color_scheme(Appearance::Light);
+            settings_tab.set(SettingsTab::General);
+            sleep_ms(260).await;
+            capture_own_window("pv-set", &out_dir.join("settings_light_general.png"));
 
-        settings_tab.set(SettingsTab::Vocab);
-        footer_status.set(String::new());
-        vocab_status.set(String::new());
-        sleep_ms(1100).await;
-        capture_own_window(
-            "QT-Preview-Settings",
-            &out_dir.join("settings_dark_vocab.png"),
-        );
+            set_open.set(false);
+            set_color_scheme(Appearance::Dark);
+            stage_bg.set(ds.clone());
+            popup.backdrop.set(Some(dc.clone()));
+            popup.glass_dark.set(true);
+            popup.source.set("serendipity".into());
+            popup.dict_entry.set(ser.clone());
+            popup.status.set(PopupStatus::Done);
+            pop_open.set(true);
+            sleep_ms(260).await;
+            capture_own_window("pv-pop", &out_dir.join("popup_word_dark.png"));
 
-        settings_tab.set(SettingsTab::Advanced);
-        vocab_status.set(String::new());
-        sleep_ms(1100).await;
-        capture_own_window(
-            "QT-Preview-Settings",
-            &out_dir.join("settings_dark_advanced.png"),
-        );
+            stage_bg.set(ls.clone());
+            popup.backdrop.set(Some(lc.clone()));
+            popup.glass_dark.set(false);
+            sleep_ms(220).await;
+            capture_own_window("pv-pop", &out_dir.join("popup_word_light.png"));
 
-        set_color_scheme(Appearance::Light);
-        settings_tab.set(SettingsTab::General);
-        sleep_ms(1200).await;
-        capture_own_window(
-            "QT-Preview-Settings",
-            &out_dir.join("settings_light_general.png"),
-        );
+            stage_bg.set(ds);
+            popup.backdrop.set(Some(dc));
+            popup.glass_dark.set(true);
+            popup.dict_entry.set(None);
+            popup.source.set("Attention Is All You Need".into());
+            popup.mode.set(TranslateMode::Standard);
+            popup.result.set("我们提出了一种全新的简单网络架构 Transformer，完全基于注意力机制，摒弃了循环与卷积结构。".into());
+            sleep_ms(220).await;
+            capture_own_window("pv-pop", &out_dir.join("popup_paragraph_dark.png"));
 
-        settings_open.set(false);
-        stage_bg.set(light_stage);
-        card_h.set(DICT_CARD_H as f32);
-        popup_state.mode.set(TranslateMode::Dictionary);
-        popup_state.source_badge.set(None);
-        popup_state.glass_dark.set(false);
-        popup_state.source.set("serendipity".to_string());
-        popup_state
-            .text
-            .set("n. Happy accident; a fortunate discovery by chance".to_string());
-        popup_state.starred.set(true);
-        popup_state.pinned.set(false);
-        popup_state.backdrop.set(Some(light_stage_offset_backdrop));
-        popup_open.set(true);
-        sleep_ms(1200).await;
-        capture_own_window("QT-Preview-Popup", &out_dir.join("popup_dict_light.png"));
+            pop_open.set(false);
+            dir_open.set(true);
+            sleep_ms(260).await;
+            capture_own_window("pv-dir", &out_dir.join("popup_direct_input_dark.png"));
 
-        stage_bg.set(dark_stage);
-        card_h.set(PARA_CARD_H as f32);
-        popup_state.mode.set(TranslateMode::Deep);
-        popup_state.source_badge.set(Some("Deep"));
-        popup_state.glass_dark.set(true);
-        popup_state
-            .source
-            .set("Liquid glass refracts background luminance cleanly along its superellipse edge.".to_string());
-        popup_state.text.set(
-            "The optical shader bends light along a continuous squircle bezel and raises frost over dense text to preserve legibility."
-                .to_string(),
-        );
-        popup_state.starred.set(false);
-        popup_state.backdrop.set(Some(dark_crop));
-        popup_state.pinned.set(true);
-        sleep_ms(1200).await;
-        capture_own_window("QT-Preview-Popup", &out_dir.join("popup_paragraph_dark.png"));
+            dir_open.set(false);
+            bp_open.set(true);
+            sleep_ms(260).await;
+            capture_own_window("pv-bp", &out_dir.join("bubble_and_rewrite_dark.png"));
 
-        popup_open.set(false);
-        bubble_dark.set(false);
-        bubble_open.set(true);
-        sleep_ms(1100).await;
-        capture_own_window("QT-Preview-Bubble", &out_dir.join("bubble_light.png"));
-
-        bubble_open.set(false);
-        pill_fsm.set(RewritePillFsm::Done);
-        pill_message.set(String::new());
-        pill_dark.set(false);
-        pill_open.set(true);
-        sleep_ms(1100).await;
-        capture_own_window("QT-Preview-Pill", &out_dir.join("pill_rewrite_done.png"));
-
-        pill_open.set(false);
-        set_color_scheme(Appearance::Dark);
-        ob_mode.set(OnboardingMode::Local);
-        ob_detected.set(DetectedLocal::Ollama {
-            endpoint: "http://127.0.0.1:11434/v1/chat/completions".to_string(),
-            models: vec!["qwen2.5:3b".to_string(), "qwen2.5:7b".to_string()],
+            desktop::quit();
         });
-        ob_draft
-            .endpoint
-            .set("http://127.0.0.1:11434/v1/chat/completions".to_string());
-        ob_draft.model.set("qwen2.5:3b".to_string());
-        ob_ollama_models.set(vec!["qwen2.5:3b".to_string(), "qwen2.5:7b".to_string()]);
-        ob_footer.set(String::new());
-        onboarding_open.set(true);
-        sleep_ms(500).await;
-        ob_mode.set(OnboardingMode::Cloud);
-        sleep_ms(160).await;
-        ob_mode.set(OnboardingMode::Local);
-        sleep_ms(900).await;
-        capture_own_window(
-            "QT-Preview-Onboarding",
-            &out_dir.join("onboarding_dark_local.png"),
-        );
+    }
 
-        set_color_scheme(Appearance::Light);
-        ob_mode.set(OnboardingMode::Cloud);
-        ob_draft.provider.set(crate::config::Provider::Openai);
-        ob_draft
-            .endpoint
-            .set("https://api.deepseek.com/v1/chat/completions".to_string());
-        ob_draft.model.set("deepseek-chat".to_string());
-        ob_draft.api_key.set(String::new());
-        ob_footer.set("84\u{00A0}ms".to_string());
-        sleep_ms(1200).await;
-        capture_own_window(
-            "QT-Preview-Onboarding",
-            &out_dir.join("onboarding_light_cloud.png"),
-        );
+    let mut tb = TitleBarOptions::default();
+    tb.style = TitleBarStyle::Hidden;
+    tb.controls = TitleBarControls::System;
+    tb.height = Some(px(44.0));
+    let mut wa = WindowAttributes::default();
+    wa.title_bar = Some(tb);
 
-        desktop::quit();
+    let d_onb = draft.clone();
+    let onb_win = desktop::window().id("pv-onb").title("pv-onb").default_size(size(px(680.0), px(572.0))).attributes(wa.clone()).open(onb_open).content(move || {
+        render_onboarding_body(OnboardingViewBindings {
+            draft: d_onb.clone(), mode: onboarding_mode, ollama_models, ollama_status,
+            local_state, local_busy, local_status, test_busy, footer_status, footer_is_err, copied,
+            on_copy_cmd: Rc::new(|| {}), on_scan_ollama: Rc::new(|| {}), on_test: Rc::new(|| {}),
+            on_finish: Rc::new(|| {}), on_open_settings: Rc::new(|| {}),
+        })
     });
 
-    let mut s_attrs = WindowAttributes::default();
-    s_attrs.min_size = Some(Some(size(px(620.0), px(500.0))));
-    s_attrs.backdrop = Some(Backdrop::Window);
-    let mut title_bar = TitleBarOptions::default();
-    title_bar.style = TitleBarStyle::Hidden;
-    title_bar.controls = TitleBarControls::System;
-    title_bar.height = Some(px(44.0));
-    s_attrs.title_bar = Some(title_bar);
+    let set_win = desktop::window().id("pv-set").title("pv-set").default_size(size(px(680.0), px(572.0))).attributes(wa).open(set_open).content(move || {
+        render_settings_body(SettingsViewBindings {
+            draft: draft.clone(), tab: settings_tab, hotkey_status, hotkey_err, launch_login,
+            test_busy, saved_flash, footer_status, footer_is_err, ollama_models, ollama_status,
+            local_state, local_busy, local_status, vocab_entries, vocab_query, vocab_status, vocab_export_flash,
+            on_toggle_login: Rc::new(|_| {}), on_save: Rc::new(|| {}), on_test: Rc::new(|| {}),
+            on_scan_ollama: Rc::new(|| {}), on_local_start: Rc::new(|| {}), on_local_stop: Rc::new(|| {}),
+            on_open_config: Rc::new(|| {}), on_vocab_speak: Rc::new(|_| {}), on_vocab_delete: Rc::new(|_| {}),
+            on_vocab_export: Rc::new(|| {}),
+        })
+    });
 
-    let settings_win = desktop::window()
-        .id("preview-settings")
-        .title("QT-Preview-Settings")
-        .default_size(size(px(680.0), px(572.0)))
-        .attributes(s_attrs)
-        .open(settings_open)
-        .content(move || {
-            render_settings_body(SettingsViewBindings {
-                tab: settings_tab,
-                draft: draft.clone(),
-                hotkey_status,
-                hotkey_err,
-                launch_login,
-                test_busy,
-                saved_flash,
-                footer_status,
-                footer_is_err,
-                ollama_models,
-                ollama_status,
-                local_llm_state,
-                local_llm_busy,
-                local_llm_status,
-                vocab_entries,
-                vocab_query,
-                vocab_status,
-                vocab_export_flash,
-                on_save: Rc::new(|| {}),
-                on_test: Rc::new(|| {}),
-                on_scan_ollama: Rc::new(|| {}),
-                on_toggle_login: Rc::new(|_| {}),
-                on_open_config: Rc::new(|| {}),
-                on_local_llm_probe: Rc::new(|| {}),
-                on_local_llm_start: Rc::new(|| {}),
-                on_local_llm_stop: Rc::new(|| {}),
-                on_vocab_speak: Rc::new(|_| {}),
-                on_vocab_delete: Rc::new(|_| {}),
-                on_vocab_export: Rc::new(|| {}),
-            })
-        });
+    let pop_win = desktop::window().id("pv-pop").title("pv-pop").default_size(size(px(STAGE_W as f32), px(STAGE_H as f32))).open(pop_open).content(move || {
+        stage_view(stage_bg, render_popup_card(popup, PopupActions {
+            on_speak: Rc::new(|| {}), on_deep: Rc::new(|| {}), on_star: Rc::new(|| {}),
+            on_copy: Rc::new(|| {}), on_pin: Rc::new(|| {}), on_close: Rc::new(|| {}),
+        }))
+    });
 
-    let mut p_attrs = WindowAttributes::default();
-    p_attrs.frame = Some(WindowFrameStyle::None);
-    p_attrs.transparent = Some(false);
-    p_attrs.focusable = Some(false);
-    p_attrs.activate = Some(false);
-    p_attrs.taskbar = Some(false);
-    p_attrs.level = Some(WindowLevel::Floating);
-    p_attrs.pointer_events = Some(WindowPointerEvents::Auto);
-    p_attrs.shadow = Some(false);
+    let dir_win = desktop::window().id("pv-dir").title("pv-dir").default_size(size(px(STAGE_W as f32), px(250.0))).open(dir_open).content(move || {
+        view().flex_1().bg(Color(0x1414_16FF)).items_center().justify_center().p(px(16.0))
+            .child(view().w(px(460.0)).child(render_direct_input_card(direct, |_| {}, |_| {}, || {}, || {}, || {})))
+    });
 
-    let popup_win = desktop::window()
-        .id("preview-popup")
-        .kind(WindowKind::Popup)
-        .title("QT-Preview-Popup")
-        .default_size(size(px(STAGE_W as f32), px(STAGE_H as f32)))
-        .attributes(p_attrs)
-        .open(popup_open)
-        .content(move || {
-            let popup_card = popup_state.clone();
-            view()
-                .w(px(STAGE_W as f32))
-                .h(px(STAGE_H as f32))
-                .items_center()
-                .justify_center()
-                .child(
-                    image(move || stage_bg.get().image)
-                        .object_fit(ResizeMode::Stretch)
-                        .absolute()
-                        .top(px(0.0))
-                        .left(px(0.0))
-                        .w(px(STAGE_W as f32))
-                        .h(px(STAGE_H as f32)),
-                )
-                .child(
-                    view()
-                        .w(px((CARD_W + 36) as f32))
-                        .h(move || px(card_h.get() + 36.0))
-                        .child(render_popup_card(popup_card, PopupActions::noop())),
-                )
-        });
+    let bp_win = desktop::window().id("pv-bp").title("pv-bp").default_size(size(px(320.0), px(120.0))).open(bp_open).content(move || {
+        view().flex_1().bg(Color(0x1414_16FF)).flex_row().items_center().justify_center().gap(px(28.0))
+            .child(view().w(px((BUBBLE_SIZE + BUBBLE_SHADOW_INSET * 2) as f32)).h(px((BUBBLE_SIZE + BUBBLE_SHADOW_INSET * 2) as f32)).items_center().justify_center().child(render_bubble_pill(pill_dark, || {})))
+            .child(view().w(px((REWRITE_ORB_SIZE + REWRITE_PILL_SHADOW_INSET * 2) as f32)).h(px((REWRITE_PILL_H + REWRITE_PILL_SHADOW_INSET * 2) as f32)).items_center().justify_center().child(render_rewrite_pill(pill_fsm, pill_msg, pill_dark)))
+    });
 
-    let mut b_attrs = WindowAttributes::default();
-    b_attrs.frame = Some(WindowFrameStyle::None);
-    b_attrs.transparent = Some(false);
-    b_attrs.focusable = Some(false);
-    b_attrs.activate = Some(false);
-    b_attrs.taskbar = Some(false);
-    b_attrs.level = Some(WindowLevel::Floating);
-    b_attrs.pointer_events = Some(WindowPointerEvents::Auto);
-    b_attrs.shadow = Some(false);
-
-    let bubble_win = desktop::window()
-        .id("preview-bubble")
-        .kind(WindowKind::Popup)
-        .title("QT-Preview-Bubble")
-        .default_size(size(px(BUBBLE_STAGE_W as f32), px(BUBBLE_STAGE_H as f32)))
-        .attributes(b_attrs)
-        .open(bubble_open)
-        .content(move || {
-            view()
-                .w(px(BUBBLE_STAGE_W as f32))
-                .h(px(BUBBLE_STAGE_H as f32))
-                .items_center()
-                .justify_center()
-                .child(
-                    image(bubble_stage.image.clone())
-                        .object_fit(ResizeMode::Stretch)
-                        .absolute()
-                        .top(px(0.0))
-                        .left(px(0.0))
-                        .w(px(BUBBLE_STAGE_W as f32))
-                        .h(px(BUBBLE_STAGE_H as f32)),
-                )
-                .child(render_bubble_pill(bubble_dark, || {}))
-        });
-
-    let mut pi_attrs = WindowAttributes::default();
-    pi_attrs.frame = Some(WindowFrameStyle::None);
-    pi_attrs.transparent = Some(false);
-    pi_attrs.focusable = Some(false);
-    pi_attrs.activate = Some(false);
-    pi_attrs.taskbar = Some(false);
-    pi_attrs.level = Some(WindowLevel::Floating);
-    pi_attrs.pointer_events = Some(WindowPointerEvents::Auto);
-    pi_attrs.shadow = Some(false);
-
-    let pill_win = desktop::window()
-        .id("preview-pill")
-        .kind(WindowKind::Popup)
-        .title("QT-Preview-Pill")
-        .default_size(size(px(PILL_STAGE_W as f32), px(PILL_STAGE_H as f32)))
-        .attributes(pi_attrs)
-        .open(pill_open)
-        .content(move || {
-            view()
-                .w(px(PILL_STAGE_W as f32))
-                .h(px(PILL_STAGE_H as f32))
-                .items_center()
-                .justify_center()
-                .child(
-                    image(pill_stage.image.clone())
-                        .object_fit(ResizeMode::Stretch)
-                        .absolute()
-                        .top(px(0.0))
-                        .left(px(0.0))
-                        .w(px(PILL_STAGE_W as f32))
-                        .h(px(PILL_STAGE_H as f32)),
-                )
-                .child(
-                    view()
-                        .p(px(REWRITE_PILL_SHADOW_INSET as f32))
-                        .child(render_rewrite_pill(pill_fsm, pill_message, pill_dark)),
-                )
-        });
-
-    let mut ob_attrs = WindowAttributes::default();
-    ob_attrs.min_size = Some(Some(size(px(620.0), px(500.0))));
-    ob_attrs.backdrop = Some(Backdrop::Window);
-    let mut ob_title_bar = TitleBarOptions::default();
-    ob_title_bar.style = TitleBarStyle::Hidden;
-    ob_title_bar.controls = TitleBarControls::System;
-    ob_title_bar.height = Some(px(44.0));
-    ob_attrs.title_bar = Some(ob_title_bar);
-
-    let onboarding_win = desktop::window()
-        .id("preview-onboarding")
-        .title("QT-Preview-Onboarding")
-        .default_size(size(px(680.0), px(572.0)))
-        .attributes(ob_attrs)
-        .open(onboarding_open)
-        .content(move || {
-            render_onboarding_body(OnboardingViewBindings {
-                mode: ob_mode,
-                detected: ob_detected,
-                draft: ob_draft.clone(),
-                footer_status: ob_footer,
-                footer_is_err: ob_footer_err,
-                test_busy: ob_test_busy,
-                ollama_models: ob_ollama_models,
-                ollama_status: ob_ollama_status,
-                cmd_copied: ob_cmd_copied,
-                on_select_mode: Rc::new(|_| {}),
-                on_scan_ollama: Rc::new(|| {}),
-                on_test: Rc::new(|| {}),
-                on_complete: Rc::new(|| {}),
-                on_copy_pull_cmd: Rc::new(|| {}),
-                on_open_full_settings: Rc::new(|| {}),
-            })
-        });
-
-    view()
-        .child(settings_win)
-        .child(onboarding_win)
-        .child(popup_win)
-        .child(bubble_win)
-        .child(pill_win)
+    view().child(onb_win).child(set_win).child(pop_win).child(dir_win).child(bp_win)
 }
 
-fn sample_vocab_entries() -> Vec<VocabEntry> {
-    vec![
-        VocabEntry {
-            id: "sample-1".to_string(),
-            word: "serendipity".to_string(),
-            translation: "n. Happy accident; a fortunate find by chance".to_string(),
-            context: "Finding this quiet cafe near the harbor was pure serendipity.".to_string(),
-            created_at: 1_760_000_300,
-        },
-        VocabEntry {
-            id: "sample-2".to_string(),
-            word: "ephemeral".to_string(),
-            translation: "adj. Lasting for a very short time; fleeting".to_string(),
-            context: "Glass highlights remain ephemeral as the pointer moves across the surface."
-                .to_string(),
-            created_at: 1_760_000_200,
-        },
-        VocabEntry {
-            id: "sample-3".to_string(),
-            word: "lucid".to_string(),
-            translation: "adj. Expressed clearly; easy to understand".to_string(),
-            context: "The documentation gave a lucid account of the rendering pipeline.".to_string(),
-            created_at: 1_760_000_100,
-        },
-    ]
+fn stage_view(bg: Signal<CapturedBackdrop>, child: impl IntoElement) -> impl IntoElement {
+    view()
+        .relative()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .child(image(move || bg.get().image).absolute().inset(px(0.0)))
+        .child(view().w(px(456.0)).child(child))
 }
 
 async fn sleep_ms(ms: u64) {
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(ms));
+        std::thread::sleep(std::time::Duration::from_millis(ms));
         let _ = tx.send(());
     });
     let _ = rx.await;
@@ -608,108 +273,107 @@ struct FindTarget<'a> {
 }
 
 unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let ctx = &mut *(lparam.0 as *mut FindTarget<'_>);
+    let t = &mut *(lparam.0 as *mut FindTarget<'_>);
+    if !IsWindowVisible(hwnd).as_bool() {
+        return BOOL(1);
+    }
     let mut pid = 0u32;
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
-    if pid != ctx.pid {
+    if pid != t.pid {
         return BOOL(1);
     }
     let mut buf = [0u16; 256];
     let len = GetWindowTextW(hwnd, &mut buf);
-    if len > 0 {
-        let title = String::from_utf16_lossy(&buf[..len as usize]);
-        if title == ctx.title {
-            ctx.found = Some(hwnd);
-            return BOOL(0);
-        }
+    if len > 0 && String::from_utf16_lossy(&buf[..len as usize]) == t.title {
+        t.found = Some(hwnd);
+        return BOOL(0);
     }
     BOOL(1)
 }
 
 fn capture_own_window(title: &str, out_path: &Path) {
-    let mut target = FindTarget {
-        pid: std::process::id(),
-        title,
-        found: None,
-    };
+    let mut target = FindTarget { pid: std::process::id(), title, found: None };
     unsafe {
-        let _ = EnumWindows(
-            Some(enum_proc),
-            LPARAM((&mut target as *mut FindTarget<'_>) as isize),
-        );
+        let _ = EnumWindows(Some(enum_proc), LPARAM((&mut target as *mut FindTarget<'_>) as isize));
     }
     let Some(hwnd) = target.found else {
-        eprintln!("PREVIEW_MISS: window '{title}' not found");
+        eprintln!("PREVIEW_MISS: {title}");
         return;
     };
-
     let mut rect = RECT::default();
-    let ok = unsafe { GetClientRect(hwnd, &mut rect) }.is_ok();
-    if !ok {
-        eprintln!("PREVIEW_ERR: GetClientRect failed for '{title}'");
+    if unsafe { GetClientRect(hwnd, &mut rect) }.is_err() {
         return;
     }
-    let w = (rect.right - rect.left).max(1);
-    let h = (rect.bottom - rect.top).max(1);
-
-    let captured = unsafe {
-        let screen_dc = GetDC(None);
-        let mem_dc = CreateCompatibleDC(Some(screen_dc));
+    let (w, h) = ((rect.right - rect.left).max(1), (rect.bottom - rect.top).max(1));
+    let rgba = unsafe {
+        let sdc = GetDC(None);
+        let mdc = CreateCompatibleDC(Some(sdc));
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
+                biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h,
+                biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default()
             },
             ..Default::default()
         };
         let mut bits = std::ptr::null_mut();
-        let dib = CreateDIBSection(Some(mem_dc), &info, DIB_RGB_COLORS, &mut bits, None, 0);
-        let result = match dib {
+        let res = match CreateDIBSection(Some(mdc), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
             Ok(bmp) if !bits.is_null() => {
-                let old = SelectObject(mem_dc, bmp.into());
-                let printed = PrintWindow(hwnd, mem_dc, PRINT_WINDOW_FLAGS(0x1 | 0x2)).as_bool();
-                let mut rgba =
-                    std::slice::from_raw_parts(bits as *const u8, (w as usize) * (h as usize) * 4)
-                        .to_vec();
-                SelectObject(mem_dc, old);
+                let old = SelectObject(mdc, bmp.into());
+                let ok = PrintWindow(hwnd, mdc, PRINT_WINDOW_FLAGS(0x1 | 0x2)).as_bool();
+                let mut px_buf = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec();
+                SelectObject(mdc, old);
                 let _ = DeleteObject(bmp.into());
-                if printed {
-                    for px in rgba.chunks_exact_mut(4) {
-                        px.swap(0, 2);
-                        px[3] = 255;
-                    }
-                    Some(rgba)
-                } else {
-                    None
-                }
+                if ok {
+                    for p in px_buf.chunks_exact_mut(4) { p.swap(0, 2); p[3] = 255; }
+                    Some(px_buf)
+                } else { None }
             }
-            Ok(bmp) => {
-                let _ = DeleteObject(bmp.into());
-                None
-            }
-            Err(_) => None,
+            _ => None,
         };
-        let _ = DeleteDC(mem_dc);
-        ReleaseDC(None, screen_dc);
-        result
+        let _ = DeleteDC(mdc);
+        ReleaseDC(None, sdc);
+        res
     };
-
-    match captured {
-        Some(rgba) => {
-            let png = rgba_png(w as u32, h as u32, &rgba);
-            if let Err(err) = fs::write(out_path, png) {
-                eprintln!("PREVIEW_ERR: write {} failed: {err}", out_path.display());
-            } else {
-                println!("PREVIEW_OK: {} ({w}x{h})", out_path.display());
-            }
-        }
-        None => {
-            eprintln!("PREVIEW_ERR: PrintWindow failed for '{title}'");
+    if let Some(buf) = rgba {
+        let mut png = Vec::new();
+        let mut enc = png_encode(w as u32, h as u32, &buf);
+        png.append(&mut enc);
+        if fs::write(out_path, png).is_ok() {
+            println!("PREVIEW_OK: {} ({w}x{h})", out_path.display());
         }
     }
+}
+
+fn png_encode(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity((w as usize * 4 + 1) * h as usize);
+    for y in 0..h as usize {
+        raw.push(0);
+        raw.extend_from_slice(&rgba[y * w as usize * 4..(y + 1) * w as usize * 4]);
+    }
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    use std::io::Write;
+    let _ = enc.write_all(&raw);
+    let idat = enc.finish().unwrap_or_default();
+    let mut out = Vec::with_capacity(idat.len() + 64);
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    let mut chunk = |tag: &[u8; 4], data: &[u8]| {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(tag);
+        out.extend_from_slice(data);
+        let mut crc = 0xffff_ffffu32;
+        for &b in tag.iter().chain(data.iter()) {
+            crc ^= b as u32;
+            for _ in 0..8 { crc = (crc >> 1) ^ (0xedb8_8320 & (0u32.wrapping_sub(crc & 1))); }
+        }
+        out.extend_from_slice(&(!crc).to_be_bytes());
+    };
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&w.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&h.to_be_bytes());
+    ihdr[8] = 8;
+    ihdr[9] = 6;
+    chunk(b"IHDR", &ihdr);
+    chunk(b"IDAT", &idat);
+    chunk(b"IEND", &[]);
+    out
 }

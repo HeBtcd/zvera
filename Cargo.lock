@@ -3375,6 +3375,7 @@ dependencies = [
 name = "zvera"
 version = "0.2.0"
 dependencies = [
+ "flate2",
  "nsh-base",
  "nsh-core",
  "nsh-platform-windows",
