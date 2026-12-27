@@ -1,32 +1,29 @@
 <p align="center">
-  <img src="assets/banner.png" alt="quick-translate" width="100%" />
+  <img src="assets/banner.png" alt="QuickTranslate — native Windows Rust selection translator with liquid glass overlay" width="100%" />
 </p>
 
 # quick-translate
 
-Pure-Rust Windows selection translator and in-place rewriter built on Native Shell (`nsh` 0.11), Win32, and a standalone WGSL liquid glass shader (no WebView).
+Native Windows selection translator, WinRT OCR capture, and in-place text rewriter in pure Rust — no WebView, zero focus steal, standalone WGSL liquid glass overlay, offline with Ollama or `llama-server` and online with OpenAI, DeepSeek, Gemini, or DeepL.
 
-## Hotkeys
+- **Zero-focus overlay**: Standalone WGSL liquid glass shader (`0%` idle GPU) on `nsh` 0.11 and Win32
+- **UIA-first capture**: Reads selections via UI Automation without polluting clipboard history
+- **Local & cloud LLMs**: Streaming OpenAI-compatible APIs, Ollama, `llama-server`, and custom HTTP JSON templates
+- **OCR & vocabulary**: Screen-region Windows WinRT OCR and one-click Anki `.tsv` export
 
 | Hotkey | Action |
 | --- | --- |
-| `Alt+Q` | Translate selection in a zero-focus overlay |
-| `Alt+Shift+Q` | Deep translation / breakdown |
+| `Alt+Q` | Translate selection |
+| `Alt+Shift+Q` | Deep translation |
 | `Alt+E` | Rewrite selection in place |
-| `Alt+W` | Screen region WinRT OCR + translate |
-| `Esc` | Dismiss overlay |
+| `Alt+W` | Screen OCR + translate |
+| `Esc` | Dismiss |
 
-## Capabilities
-
-- **Liquid glass overlay**: Standalone WGSL shader (`shaders/liquid_glass.wgsl`, 0% idle GPU) rendered in a zero-focus `WindowKind::Overlay` window.
-- **UIA-first extraction**: Reads selected text via UI Automation without touching the clipboard, with clean clipboard transaction fallback (`CanIncludeInClipboardHistory = 0`).
-- **Flexible backends**: Streaming OpenAI-compatible endpoints (DeepSeek, OpenAI, Gemini), local Ollama / `llama-server`, and custom HTTP JSON templates.
-- **Local OCR**: Screen-region text capture via Windows WinRT OCR (`src/ocr.rs`).
-- **Vocabulary & Anki export**: Save looked-up terms and export to `.tsv` (`src/vocab.rs`).
-
-## Build & Verify
+## Build
 
 ```powershell
 cargo build --release
 .\target\release\quick-translate.exe --check-config .\config.example.toml
 ```
+
+[Config](config.example.toml) · [Allo](https://allo.joshpuckett.me/) · [MIT](LICENSE)

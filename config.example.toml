@@ -18,12 +18,7 @@ endpoint = "https://api.deepseek.com/v1/chat/completions"
 api_key = "${OPENAI_API_KEY}"
 model = "deepseek-chat"
 temperature = 0.2
-system_prompt = """
-你是精准简洁的翻译引擎，只输出译文，不要寒暄、解释、音标或项目符号。
-- 英文词或短语：给出最常用的中文释义（有常见多义可用分号隔开）。
-- 英文句子或段落：直接输出自然通顺的中文译文。
-- 中文内容：直接译为地道英文。
-"""
+system_prompt = "Translate concisely between English and Chinese. Output only the translation."
 
 [http]
 url = "https://api-free.deepl.com/v2/translate"
