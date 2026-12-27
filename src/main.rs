@@ -11,7 +11,6 @@ mod local_llm;
 mod motion;
 mod ocr;
 mod preview;
-mod stage_contract;
 mod translator;
 mod ui;
 mod vocab;
@@ -165,7 +164,6 @@ fn run_bench() -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
-    stage_contract::init_from_args(&args);
     if args.iter().any(|a| a == "--bench") {
         return run_bench();
     }
