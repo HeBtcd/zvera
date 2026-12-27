@@ -128,18 +128,18 @@ impl Theme {
                 well: Color(0x2323_26FF), well_hover: Color(0x2929_2DFF), well_focus: Color(0x2E2E_33FF), btn: Color(0xFFFF_FF0C), btn_hover: Color(0xFFFF_FF16), divider: Color(0xFFFF_FF0C),
                 ink: Color(0xEFEF_F1FF), ink_secondary: Color(0xEFEF_F1A6), ink_muted: Color(0xEFEF_F16E), accent: Color(0x64B5_FFFF), accent_soft: Color(0x64B5_FF24),
                 cta_bg: Color(0xEFEF_F1FF), cta_hover: Color(0xFFFF_FFFF), cta_ink: Color(0x1414_16FF), surface_selected: Color(0xFFFF_FF18), surface_selected_border: Color(0xFFFF_FF20),
-                ok: Color(0x30C8_58FF), ok_soft: Color(0x30C8_5820), warn: Color(0xFBBF_24FF), warn_soft: Color(0xFBBF_2422),
+                ok: Color(0xEFEF_F1FF), ok_soft: Color(0xEFEF_F120), warn: Color(0xFBBF_24FF), warn_soft: Color(0xFBBF_2422),
                 err: Color(0xFF45_3AFF), err_soft: Color(0xFF45_3A22), pill_track: Color(0xFFFF_FF0A),
-                white: Color(0xFFFF_FFFF), ink_hex: "#EFEFF1", ink_muted_hex: "#96969C", ok_hex: "#30C858", err_hex: "#FF453A",}
+                white: Color(0xFFFF_FFFF), ink_hex: "#EFEFF1", ink_muted_hex: "#96969C", ok_hex: "#EFEFF1", err_hex: "#FF453A",}
         } else {
             Self {
                 is_dark: false, sidebar: Color(0xF3F3_F5F5), canvas: Color(0xFAFA_FBF8), card: Color(0xFFFF_FFFF), card_border: Color(0x0000_000C),
                 well: Color(0xEFEF_F2FF), well_hover: Color(0xE8E8_ECFF), well_focus: Color(0xFFFF_FFFF), btn: Color(0x0000_0008), btn_hover: Color(0x0000_0010), divider: Color(0x0000_000C),
                 ink: Color(0x1818_1BFF), ink_secondary: Color(0x1818_1B9E), ink_muted: Color(0x1818_1B68), accent: Color(0x007A_FFFF), accent_soft: Color(0x007A_FF1A),
                 cta_bg: Color(0x1818_1BFF), cta_hover: Color(0x2E2E_32FF), cta_ink: Color(0xFFFF_FFFF), surface_selected: Color(0xFFFF_FFFF), surface_selected_border: Color(0x0000_0012),
-                ok: Color(0x28CD_41FF), ok_soft: Color(0x28CD_4118), warn: Color(0xB453_09FF), warn_soft: Color(0xB453_0918),
+                ok: Color(0x1818_1BFF), ok_soft: Color(0x1818_1B18), warn: Color(0xB453_09FF), warn_soft: Color(0xB453_0918),
                 err: Color(0xFF3B_30FF), err_soft: Color(0xFF3B_3018), pill_track: Color(0x0000_000A),
-                white: Color(0xFFFF_FFFF), ink_hex: "#18181B", ink_muted_hex: "#71717A", ok_hex: "#28CD41", err_hex: "#FF3B30",}}}}
+                white: Color(0xFFFF_FFFF), ink_hex: "#18181B", ink_muted_hex: "#71717A", ok_hex: "#18181B", err_hex: "#FF3B30",}}}}
 pub(crate) fn current_theme() -> Theme {
     Theme::for_mode(dark())}
 fn ui_t(s: impl IntoReactive<SharedString> + 'static, sz: f32, wt: u16, col: impl Fn() -> Color + 'static) -> Text {
@@ -1295,7 +1295,7 @@ pub(crate) fn render_rewrite_pill(fsm: Signal<RewritePillFsm>, message: Signal<S
         .accessibility_live_region(|| LiveRegion::Polite)
         .child(when(
             move || fsm.get() == RewritePillFsm::Done,
-            move || svg(icon_check(if dark() { "#30C858" } else { "#28CD41" })).size(px(16.0)),))
+            move || svg(icon_check(if dark() { "#EFEFF1" } else { "#18181B" })).size(px(16.0)),))
         .child(when(
             move || fsm.get() == RewritePillFsm::Working,
             move || svg(icon_sparkles(if dark() { "#64B5FF" } else { "#007AFF" })).size(px(15.0)),))
@@ -1821,7 +1821,7 @@ pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> imp
             .child(popup_icon_btn("Speak", move || icon_volume(icon_hex()), { let o = actions.on_speak.clone(); move || o() }))
             .child(popup_icon_btn("Deep", move || icon_sparkles(if state.mode.get() == TranslateMode::Deep { if dark() { "#64B5FF" } else { "#007AFF" } } else { icon_hex() }), { let o = actions.on_deep.clone(); move || o() }))
             .child(popup_icon_btn("Save", move || icon_star(if state.starred.get() { "#FBBF24" } else { icon_hex() }, state.starred.get()), { let o = actions.on_star.clone(); move || o() }))
-            .child(popup_icon_btn("Copy", move || if state.copied.get() { icon_check("#30C858") } else { icon_copy(icon_hex()) }, { let o = actions.on_copy.clone(); move || o() }))
+            .child(popup_icon_btn("Copy", move || if state.copied.get() { icon_check(if dark() { "#EFEFF1" } else { "#18181B" }) } else { icon_copy(icon_hex()) }, { let o = actions.on_copy.clone(); move || o() }))
             .child(popup_icon_btn("Pin", move || icon_pin(if state.pinned.get() { if dark() { "#64B5FF" } else { "#007AFF" } } else { icon_hex() }, state.pinned.get()), { let o = actions.on_pin.clone(); move || o() })));
     let body = view().gap(px(6.0))
         .child(when(move || state.dict_entry.get().is_some(), move || {
@@ -1922,7 +1922,7 @@ pub(crate) fn render_direct_input_card(
                                 .child(when(move || has_phon, move || ui_t(format!("/{phon}/"), 12.0, 400, mut_col))))
                             .child(view().flex_row().gap(px(2.0))
                                 .child(popup_icon_btn("Speak", move || icon_volume(icon_hex()), move || os()))
-                                .child(popup_icon_btn("Copy", move || if state.copied.get() { icon_check("#30C858") } else { icon_copy(icon_hex()) }, move || oc()))))
+                                .child(popup_icon_btn("Copy", move || if state.copied.get() { icon_check(if dark() { "#EFEFF1" } else { "#18181B" }) } else { icon_copy(icon_hex()) }, move || oc()))))
                         .children(d.senses.into_iter().take(4).map(move |(pos, m)| {
                             let has_p = pos.is_some();
                             view().flex_row().items_start().gap(px(8.0))
@@ -2084,7 +2084,7 @@ fn switch_row(label: &'static str, sig: Signal<bool>, on_toggle: impl Fn(bool) +
                     view().w(px(17.0))
                         .h(px(17.0))
                         .rounded(px(8.5))
-                        .bg(move || current_theme().white)
+                        .bg(move || if on() { current_theme().cta_ink } else { current_theme().white })
                         .shadow(thumb_shadows(false)).dark(|s| s.shadow(thumb_shadows(true)))
                         .ml(move || if on() { px(15.0) } else { px(0.0) })
                         .transition(),),)}

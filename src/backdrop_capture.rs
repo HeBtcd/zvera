@@ -302,7 +302,7 @@ fn render_synthetic_rgba(kind: PreviewBackdrop, w: usize, h: usize) -> Vec<u8> {
             (22, 84, 420, 24, [42, 62, 102]),
             (32, 92, 260, 8, [196, 214, 252]),
             (26, 126, 380, 8, [112, 120, 138]),
-            (26, 162, 150, 18, [88, 192, 156]),]};
+            (26, 162, 150, 18, [120, 148, 208]),]};
     for &(rx, ry, rw, rh, c) in rects {
         for yy in ry..(ry + rh).min(h) {
             for xx in rx..(rx + rw).min(w) {
