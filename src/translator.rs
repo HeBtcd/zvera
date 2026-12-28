@@ -62,7 +62,7 @@ pub fn cache_put(mode: TranslateMode, text: &str, target_sig: &str, val: &str) {
         q.pop_back();}}
 pub fn classify_query(text: &str) -> TranslateMode {
     let t = text.trim();
-    if t.is_empty() || t.ends_with(['.', '!', '?', ';', ':', '。', '！', '？', '；', '：']) {
+    if t.is_empty() || t.contains(['\n', '\r']) || t.ends_with(['.', '!', '?', ';', ':', '。', '！', '？', '；', '：']) {
         return TranslateMode::Standard;}
     let wc = t.split_whitespace().count();
     if wc == 0 || wc > 3 {
@@ -467,6 +467,7 @@ mod tests {
     fn classifies_and_parses_dict() {
         assert_eq!(classify_query("ephemeral"), TranslateMode::Dictionary);
         assert_eq!(classify_query("take off"), TranslateMode::Dictionary);
+        assert_eq!(classify_query("take\noff"), TranslateMode::Standard);
         assert_eq!(classify_query("Hello world."), TranslateMode::Standard);
         assert_eq!(classify_query("你好世界"), TranslateMode::Standard);
         assert_eq!(parse_dict_result("[adj.] 短暂的"), DictCard { pos: Some("adj.".to_string()), meaning: "短暂的".to_string() });

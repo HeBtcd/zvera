@@ -2084,7 +2084,7 @@ pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> imp
     });
     let header = view().flex_row().items_center().justify_between().gap(px(8.0))
         .child(view().flex_1().min_w(px(0.0)).flex_row().items_center().gap(px(8.0))
-            .child(ui_t(move || state.source.get(), 14.5, 600, ink_col))
+            .child(ui_t(move || state.source.get(), 14.5, 600, ink_col).min_w(px(0.0)).truncate())
             .child(when(move || state.dict_entry.get().map(|d| !d.phonetic.is_empty()).unwrap_or(false), move || ui_t(move || state.dict_entry.get().map(|d| format!("/{}/", d.phonetic)).unwrap_or_default(), 12.0, 400, mut_col))))
         .child(view().flex_row().items_center().gap(px(2.0)).flex_shrink(0.0)
             .child(popup_icon_btn("Speak", move || icon_volume(icon_hex()), { let o = actions.on_speak.clone(); move || o() }))
