@@ -89,11 +89,28 @@ fn is_list_or_heading(line: &str) -> bool {
     let digits = t.bytes().take_while(|b| b.is_ascii_digit()).count();
     digits > 0 && [". ", ") "].iter().any(|p| t[digits..].starts_with(p))}
 pub fn normalize_pdf_text(raw: &str) -> String {
-    if !raw.contains('\n') && !raw.contains('\r') {
+    // UI Automation can put an object replacement character between web
+    // blocks. Keep their boundaries and explicit lines out of PDF reflow.
+    let lf;
+    let raw = if raw.contains('\r') {
+        lf = raw.replace("\r\n", "\n");
+        lf.as_str()
+    } else {
+        raw
+    };
+    const HARD_BREAKS: [char; 4] = ['\u{fffc}', '\u{2028}', '\u{2029}', '\r'];
+    if raw.contains(HARD_BREAKS) {
+        return raw.split(HARD_BREAKS)
+            .map(str::trim)
+            .filter(|block| !block.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    if !raw.contains('\n') {
         return raw.trim().to_string();
     }
     let mut out = String::with_capacity(raw.len());
-    let mut iter = raw.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).peekable();
+    let mut iter = raw.split('\n').peekable();
     while let Some(line) = iter.next() {
         let cur = line.trim_end();
         if cur.trim().is_empty() {
@@ -142,8 +159,7 @@ pub fn normalize_pdf_text(raw: &str) -> String {
     }
 }
 pub fn extract_selection(cursor_pt: POINT, allow_clipboard_fallback: bool) -> Option<SelectionFact> {
-    if let Some(mut fact) = try_uia_selection(cursor_pt) {
-        fact.text = normalize_pdf_text(&fact.text);
+    if let Some(fact) = try_uia_selection(cursor_pt) {
         return Some(fact);}
     if allow_clipboard_fallback {
         let proc_name = foreground_process_name();
@@ -271,7 +287,7 @@ unsafe fn try_uia_selection_with(uia: &IUIAutomation, cursor_pt: POINT) -> Optio
     if ranges.Length().ok()? == 0 {
         return None;}
     let range = ranges.GetElement(0).ok()?;
-    let text = range.GetText(MAX_TEXT_CHARS as i32).ok()?.to_string().trim().to_string();
+    let text = normalize_pdf_text(&range.GetText(MAX_TEXT_CHARS as i32).ok()?.to_string());
     if text.is_empty() {
         return None;}
     let context = range
@@ -281,7 +297,7 @@ unsafe fn try_uia_selection_with(uia: &IUIAutomation, cursor_pt: POINT) -> Optio
             r.ExpandToEnclosingUnit(TextUnit_Paragraph).ok()?;
             r.GetText((MAX_CONTEXT_CHARS + 200) as i32)
                 .ok()
-                .map(|b| truncate_chars(b.to_string().trim(), MAX_CONTEXT_CHARS))})
+                .map(|b| truncate_chars(&normalize_pdf_text(&b.to_string()), MAX_CONTEXT_CHARS))})
         .filter(|ctx| !ctx.is_empty() && ctx != &text)
         .unwrap_or_default();
     let anchor_rect = bounding_rect_from_range(&range);
@@ -485,6 +501,30 @@ mod tests {
             assert!(is_terminal_process(p), "expected terminal: {p}");}
         assert!(!is_terminal_process("notepad.exe"));
         assert!(!is_terminal_process("chrome.exe"));}
+    #[test]
+    fn preserves_web_selection_boundaries() {
+        let selection = "Latest from our changelog\u{fffc}Yesterday\r\n\
+                         Secret scanning adds Anthropic and Baseten detectors\
+                         \u{fffc}3 days ago\r\nAutomations cron trigger\u{fffc}View changelog →";
+        assert_eq!(
+            normalize_pdf_text(selection),
+            "Latest from our changelog\nYesterday\nSecret scanning adds Anthropic and Baseten detectors\n\
+             3 days ago\nAutomations cron trigger\nView changelog →"
+        );
+        assert_eq!(normalize_pdf_text("一\u{fffc}二\u{2028}三\u{2029}四"), "一\n二\n三\n四");
+        assert_eq!(normalize_pdf_text("a\u{fffc}b"), "a\nb");
+    }
+
+    #[test]
+    fn ignores_empty_objects_and_keeps_literal_obj() {
+        assert_eq!(normalize_pdf_text("\u{fffc}  \r\n\u{fffc}"), "");
+        assert_eq!(
+            normalize_pdf_text("\u{fffc}OBJ file \r\n\u{fffc} \u{fffc}\n model.obj\u{fffc}"),
+            "OBJ file\nmodel.obj"
+        );
+        assert_eq!(normalize_pdf_text("archi-\r\ntecture"), "architecture");
+    }
+
     #[test]
     fn normalizes_pdf_hyphenation_paragraphs_and_cjk() {
         let academic = "Transformer archi-\ntectures achieve remark-\nable accuracy on\nmachine translation.\n\nSecond para-\ngraph starts here.";
