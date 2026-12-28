@@ -24,7 +24,8 @@ use windows::Win32::System::Ole::{
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationTextPattern, TextUnit_Paragraph, UIA_TextPatternId,};
+    CUIAutomation, IUIAutomation, IUIAutomationTextPattern, TextPatternRangeEndpoint_End,
+    TextPatternRangeEndpoint_Start, TextUnit_Paragraph, UIA_TextPatternId,};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -38,7 +39,7 @@ const UIA_TIMEOUT: Duration = Duration::from_millis(300);
 const MAX_ABANDONED_UIA_WORKERS: usize = 3;
 struct UiaRequest {
     cursor_pt: POINT,
-    reply: mpsc::SyncSender<Option<SelectionFact>>,}
+    reply: mpsc::SyncSender<Option<SelectionRead>>,}
 struct UiaWorkerState {
     tx: Option<mpsc::Sender<UiaRequest>>, worker_id: u64,
     abandoned: usize,}
@@ -52,6 +53,51 @@ pub struct SelectionFact {
     pub context: String,
     pub anchor_rect: Option<RECT>,
     pub cursor_pt: POINT,}
+
+// A non-text selection must never authorize expanding a rewrite to the whole document.
+enum SelectionRead {
+    NoSelection,
+    Unusable,
+    Text(SelectionFact),
+}
+
+impl SelectionRead {
+    fn from_uia(raw: &str, cursor_pt: POINT, source: &str, is_caret: impl FnOnce() -> bool) -> Self {
+        // Check the range only for genuinely empty input, before normalization.
+        if raw.is_empty() && is_caret() {
+            return Self::NoSelection;
+        }
+        Self::from_text(raw, cursor_pt, source)
+    }
+
+    fn from_text(raw: &str, cursor_pt: POINT, source: &str) -> Self {
+        let text = normalize_selection_text(raw, source);
+        if text.is_empty() {
+            return Self::Unusable;
+        }
+        Self::Text(SelectionFact {
+            text: truncate_chars(&text, MAX_TEXT_CHARS),
+            context: String::new(),
+            anchor_rect: None,
+            cursor_pt,
+        })
+    }
+
+    fn from_clipboard(copied: Option<&str>, cursor_pt: POINT, source: &str) -> Self {
+        match copied {
+            Some(raw) => Self::from_text(raw, cursor_pt, source),
+            None => Self::Unusable,
+        }
+    }
+
+    fn into_text(self) -> Option<SelectionFact> {
+        match self {
+            Self::Text(fact) => Some(fact),
+            _ => None,
+        }
+    }
+}
+
 pub fn prewarm_uia() {
     let mut state = UIA_WORKER.lock().unwrap_or_else(|e| e.into_inner());
     if state.tx.is_none() && state.abandoned < MAX_ABANDONED_UIA_WORKERS {
@@ -88,7 +134,19 @@ fn is_list_or_heading(line: &str) -> bool {
         return true;}
     let digits = t.bytes().take_while(|b| b.is_ascii_digit()).count();
     digits > 0 && [". ", ") "].iter().any(|p| t[digits..].starts_with(p))}
+fn normalize_selection_text(raw: &str, source: &str) -> String {
+    // Word exposes paragraphs as CR through UIA, but as CRLF when copied.
+    // Treat both (and Word's manual line break) like ordinary lines before reflow.
+    if source == "winword.exe" && raw.contains(['\r', '\x0b']) {
+        let lines = raw.replace("\r\n", "\n").replace(['\r', '\x0b'], "\n");
+        return normalize_pdf_text(&lines);
+    }
+    normalize_pdf_text(raw)
+}
+
 pub fn normalize_pdf_text(raw: &str) -> String {
+    // Trim before detecting hard breaks or indentation, regardless of input source.
+    let raw = raw.trim();
     // UI Automation can put an object replacement character between web
     // blocks. Keep their boundaries and explicit lines out of PDF reflow.
     let lf;
@@ -107,7 +165,7 @@ pub fn normalize_pdf_text(raw: &str) -> String {
             .join("\n");
     }
     if !raw.contains('\n') {
-        return raw.trim().to_string();
+        return raw.to_string();
     }
     let mut out = String::with_capacity(raw.len());
     let mut iter = raw.split('\n').peekable();
@@ -159,22 +217,39 @@ pub fn normalize_pdf_text(raw: &str) -> String {
     }
 }
 pub fn extract_selection(cursor_pt: POINT, allow_clipboard_fallback: bool) -> Option<SelectionFact> {
-    if let Some(fact) = try_uia_selection(cursor_pt) {
+    if let Some(SelectionRead::Text(fact)) = try_uia_selection(cursor_pt) {
         return Some(fact);}
     if allow_clipboard_fallback {
         let proc_name = foreground_process_name();
-        return copy_via_clipboard(cursor_pt, false, is_terminal_process(&proc_name), 240);}
+        return copy_via_clipboard(cursor_pt, false, &proc_name, 240).into_text();}
     None}
 pub fn extract_for_rewrite(cursor_pt: POINT) -> Option<SelectionFact> {
-    if let Some(fact) = extract_selection(cursor_pt, true) {
-        if !fact.text.trim().is_empty() {
-            return Some(fact);}}
-    if is_terminal_process(&foreground_process_name()) {
-        return None;}
-    copy_via_clipboard(cursor_pt, true, false, 140)}
-fn copy_via_clipboard(
-    cursor_pt: POINT, select_all: bool, terminal_shift: bool, timeout_ms: u64,
+    let uia = try_uia_selection(cursor_pt);
+    let source = foreground_process_name();
+    resolve_rewrite(uia, is_terminal_process(&source), |select_all| {
+        copy_via_clipboard(cursor_pt, select_all, &source, if select_all { 140 } else { 240 })
+    })
+}
+
+fn resolve_rewrite(
+    uia: Option<SelectionRead>, terminal: bool, mut copy: impl FnMut(bool) -> SelectionRead,
 ) -> Option<SelectionFact> {
+    // A missing UIA response (e.g. timeout) is not evidence of an empty selection.
+    let can_select_all = match uia {
+        Some(SelectionRead::Text(fact)) => return Some(fact),
+        Some(SelectionRead::Unusable) => return None,
+        Some(SelectionRead::NoSelection) => !terminal,
+        None => false,
+    };
+    match copy(false) {
+        SelectionRead::NoSelection if can_select_all => copy(true).into_text(),
+        selection => selection.into_text(),
+    }
+}
+
+fn copy_via_clipboard(
+    cursor_pt: POINT, select_all: bool, source: &str, timeout_ms: u64,
+) -> SelectionRead {
     let _guard = CLIPBOARD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let previous = snapshot_clipboard();
     wait_or_release_modifiers();
@@ -182,7 +257,7 @@ fn copy_via_clipboard(
         send_chord(&[VK_CONTROL, VK_A]);
         thread::sleep(Duration::from_millis(20));}
     let seq_before = unsafe { GetClipboardSequenceNumber() };
-    if terminal_shift {
+    if is_terminal_process(source) {
         send_chord(&[VK_CONTROL, VK_SHIFT, VK_C]);
     } else {
         send_chord(&[VK_CONTROL, VK_C]);}
@@ -196,15 +271,11 @@ fn copy_via_clipboard(
         thread::sleep(Duration::from_millis(backoff));
         backoff = (backoff * 2).min(4);}
     if !changed {
-        return None;}
+        return SelectionRead::NoSelection;}
     let copied = read_clipboard_text();
     restore_clipboard(previous);
-    let text = normalize_pdf_text(copied?.trim());
-    if text.is_empty() {
-        return None;}
-    Some(SelectionFact {
-        text: truncate_chars(&text, MAX_TEXT_CHARS), context: String::new(), anchor_rect: None,
-        cursor_pt,})}
+    SelectionRead::from_clipboard(copied.as_deref(), cursor_pt, source)
+}
 fn foreground_process_name() -> String {
     unsafe {
         let hwnd = GetForegroundWindow();
@@ -212,6 +283,11 @@ fn foreground_process_name() -> String {
             return String::new();}
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        process_name(pid)
+    }
+}
+fn process_name(pid: u32) -> String {
+    unsafe {
         if pid == 0 {
             return String::new();}
         let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
@@ -256,7 +332,7 @@ fn spawn_uia_worker() -> mpsc::Sender<UiaRequest> {
         if should_uninit {
             CoUninitialize();}});
     tx}
-fn try_uia_selection(cursor_pt: POINT) -> Option<SelectionFact> {
+fn try_uia_selection(cursor_pt: POINT) -> Option<SelectionRead> {
     let (tx, my_id) = {
         let mut state = UIA_WORKER.lock().unwrap_or_else(|e| e.into_inner());
         if state.tx.is_none() {
@@ -280,28 +356,37 @@ fn try_uia_selection(cursor_pt: POINT) -> Option<SelectionFact> {
                 if matches!(err, mpsc::RecvTimeoutError::Timeout) {
                     state.abandoned += 1;}}
             None}}}
-unsafe fn try_uia_selection_with(uia: &IUIAutomation, cursor_pt: POINT) -> Option<SelectionFact> {
+unsafe fn try_uia_selection_with(uia: &IUIAutomation, cursor_pt: POINT) -> Option<SelectionRead> {
     let elem = uia.GetFocusedElement().ok()?;
     let pattern: IUIAutomationTextPattern = elem.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
     let ranges = pattern.GetSelection().ok()?;
-    if ranges.Length().ok()? == 0 {
-        return None;}
+    let count = ranges.Length().ok()?;
+    if count == 0 {
+        return Some(SelectionRead::NoSelection);}
     let range = ranges.GetElement(0).ok()?;
-    let text = normalize_pdf_text(&range.GetText(MAX_TEXT_CHARS as i32).ok()?.to_string());
-    if text.is_empty() {
-        return None;}
-    let context = range
+    let raw = range.GetText(MAX_TEXT_CHARS as i32).ok()?.to_string();
+    let source = elem.CurrentProcessId().map(|pid| process_name(pid as u32)).unwrap_or_default();
+    let mut selection = SelectionRead::from_uia(&raw, cursor_pt, &source, || {
+        count == 1 && matches!(range.CompareEndpoints(
+            TextPatternRangeEndpoint_Start, &range, TextPatternRangeEndpoint_End,
+        ), Ok(0))
+    });
+    let SelectionRead::Text(fact) = &mut selection else {
+        return Some(selection);
+    };
+    fact.context = range
         .Clone()
         .ok()
         .and_then(|r| {
             r.ExpandToEnclosingUnit(TextUnit_Paragraph).ok()?;
             r.GetText((MAX_CONTEXT_CHARS + 200) as i32)
                 .ok()
-                .map(|b| truncate_chars(&normalize_pdf_text(&b.to_string()), MAX_CONTEXT_CHARS))})
-        .filter(|ctx| !ctx.is_empty() && ctx != &text)
+                .map(|b| truncate_chars(&normalize_selection_text(&b.to_string(), &source), MAX_CONTEXT_CHARS))})
+        .filter(|ctx| !ctx.is_empty() && ctx != &fact.text)
         .unwrap_or_default();
-    let anchor_rect = bounding_rect_from_range(&range);
-    Some(SelectionFact { text, context, anchor_rect, cursor_pt })}
+    fact.anchor_rect = bounding_rect_from_range(&range);
+    Some(selection)
+}
 unsafe fn bounding_rect_from_range(
     range: &windows::Win32::UI::Accessibility::IUIAutomationTextRange,
 ) -> Option<RECT> {
@@ -491,6 +576,122 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::translator::{classify_query, TranslateMode};
+
+    #[test]
+    fn object_only_uia_selection_never_copies_selects_all_or_submits_rewrite() {
+        let pt = POINT::default();
+        for clipboard in [None, Some("\u{fffc}")] {
+            let mut calls = Vec::new();
+            let uia = SelectionRead::from_uia("\u{fffc}", pt, "winword.exe", || false);
+            let rewrite = resolve_rewrite(Some(uia), false, |select_all| {
+                calls.push(select_all);
+                if select_all {
+                    return SelectionRead::from_text("before \u{fffc} after", pt, "winword.exe");
+                }
+                SelectionRead::from_clipboard(clipboard, pt, "winword.exe")
+            });
+            assert!(calls.is_empty(), "unexpected copy for {clipboard:?}: {calls:?}");
+            assert!(rewrite.is_none(), "must not send RewriteReady");
+        }
+    }
+
+    #[test]
+    fn only_a_collapsed_empty_uia_range_counts_as_a_caret() {
+        let pt = POINT::default();
+        let caret = SelectionRead::from_uia("", pt, "", || true);
+        assert!(matches!(caret, SelectionRead::NoSelection));
+        for raw in ["", " \r\n ", "\u{fffc}"] {
+            let selected = SelectionRead::from_uia(raw, pt, "", || false);
+            assert!(matches!(selected, SelectionRead::Unusable));
+        }
+    }
+
+    #[test]
+    fn unusable_clipboard_selection_stops_rewrite() {
+        for clipboard in [None, Some("\u{fffc}"), Some(" \r\n\t")] {
+            let rewrite = resolve_rewrite(Some(SelectionRead::NoSelection), false, |select_all| {
+                assert!(!select_all, "must not select all for {clipboard:?}");
+                SelectionRead::from_clipboard(clipboard, POINT::default(), "")
+            });
+            assert!(rewrite.is_none());
+        }
+    }
+
+    #[test]
+    fn only_confirmed_no_selection_allows_whole_document_rewrite_outside_terminals() {
+        for (uia, terminal) in [(None, false), (Some(SelectionRead::NoSelection), true)] {
+            let rewrite = resolve_rewrite(uia, terminal, |select_all| {
+                assert!(!select_all);
+                SelectionRead::NoSelection
+            });
+            assert!(rewrite.is_none());
+        }
+        let mut calls = Vec::new();
+        let rewrite = resolve_rewrite(Some(SelectionRead::NoSelection), false, |select_all| {
+            calls.push(select_all);
+            if select_all {
+                SelectionRead::from_text("whole document", POINT::default(), "")
+            } else {
+                SelectionRead::NoSelection
+            }
+        });
+        assert_eq!(calls, [false, true]);
+        assert_eq!(rewrite.unwrap().text, "whole document");
+    }
+
+    #[test]
+    fn uia_and_clipboard_agree_on_text_and_translation_mode() {
+        let pt = POINT::default();
+        for (raw, expected, mode) in [
+            ("archi-\r\ntecture\r", "architecture", TranslateMode::Dictionary),
+            ("    machine\r\nlearning", "machine learning", TranslateMode::Dictionary),
+            ("  first\u{fffc}second\r", "first\nsecond", TranslateMode::Standard),
+            ("\tfirst\rsecond  ", "first\nsecond", TranslateMode::Standard),
+        ] {
+            let selected = SelectionRead::from_uia(raw, pt, "", || false);
+            let uia = resolve_rewrite(Some(selected), false, |_| {
+                panic!("usable UIA text should not require copying")
+            }).unwrap();
+            let clipboard = resolve_rewrite(None, false, |select_all| {
+                assert!(!select_all);
+                SelectionRead::from_clipboard(Some(raw), pt, "")
+            }).unwrap();
+            for fact in [uia, clipboard] {
+                assert_eq!(fact.text, expected, "input: {raw:?}");
+                assert_eq!(classify_query(&fact.text), mode, "input: {raw:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn word_uia_paragraphs_match_clipboard_reflow() {
+        let pt = POINT::default();
+        for (raw, expected) in [
+            ("archi-\rtecture\r", "architecture"),
+            ("    machine\rlearning\r", "machine learning"),
+            ("archi-\x0btecture", "architecture"),
+            ("machine\rlearning", "machine learning"),
+        ] {
+            let clipboard = raw.replace('\r', "\r\n");
+            for result in [
+                SelectionRead::from_uia(raw, pt, "winword.exe", || false),
+                SelectionRead::from_clipboard(Some(&clipboard), pt, "winword.exe"),
+            ] {
+                let fact = result.into_text().unwrap();
+                assert_eq!(fact.text, expected, "input: {raw:?}");
+                assert_eq!(classify_query(&fact.text), TranslateMode::Dictionary);
+            }
+        }
+    }
+
+    #[test]
+    fn word_reflow_preserves_structural_boundaries() {
+        assert_eq!(normalize_selection_text("Title\u{fffc}Yesterday\rNews", "winword.exe"), "Title\nYesterday\nNews");
+        assert_eq!(normalize_selection_text("Done.\rNext\r\rNew paragraph", "winword.exe"), "Done.\nNext\n\nNew paragraph");
+        assert_eq!(normalize_selection_text("one\rtwo", "browser.exe"), "one\ntwo");
+    }
+
     #[test]
     fn recognizes_all_windows_terminals() {
         for p in [
