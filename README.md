@@ -28,4 +28,4 @@ cargo build --release
 .\target\release\zvera.exe --check-config .\config.example.toml
 ```
 
-[Config](config.example.toml) · [Allo](https://allo.joshpuckett.me/) · [ECDICT](https://github.com/skywind3000/ECDICT) · [MIT](LICENSE)
+[Config](config.example.toml) · [Allo](https://allo.joshpuckett.me/) · [ECDICT](https://github.com/skywind3000/ECDICT) ([license](assets/ECDICT-LICENSE.txt)) · [MIT](LICENSE)
