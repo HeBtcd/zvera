@@ -170,17 +170,13 @@ fn shade(uv: vec2f) -> vec4f {
         }
 
         let luma = face_luma(frost);
+        let fy = 1.0 - smoothstep(0.0, 1.0, uv.y);
+        let mapped = mix(uniforms.tone.x, uniforms.tone.y, luma)
+            - select(-uniforms.tone.w, uniforms.tone.w, is_dark) * fy;
         let most = max(max(frost.r, frost.g), frost.b);
         let least = min(min(frost.r, frost.g), frost.b);
-        let chroma = most - least;
-        let sat = uniforms.tone.w * (1.0 - 0.38 * smoothstep(0.12, 0.72, chroma));
-        let mapped = uniforms.tone.x + luma * (uniforms.tone.y - uniforms.tone.z * luma);
+        let sat = uniforms.tone.z * (1.0 - 0.35 * smoothstep(0.1, 0.7, most - least));
         seen = clamp(vec3f(mapped) + (frost - vec3f(luma)) * sat, vec3f(0.0), vec3f(1.0));
-
-        if (uniforms.tint.a > 0.0) {
-            let tint_strength = select(0.24, 0.28, is_dark);
-            seen = mix(seen, uniforms.tint.rgb * (0.88 + 0.24 * luma), tint_strength);
-        }
 
         if (within < 1.2) {
             let outer_uv = clamp(uv + n * 4.0 * inv_size, vec2f(0.001), vec2f(0.999));
@@ -194,7 +190,7 @@ fn shade(uv: vec2f) -> vec4f {
         let top_mix = 1.0 - smoothstep(0.0, 0.72, uv.y);
         seen = uniforms.tint.rgb;
         seen = mix(seen, seen + vec3f(select(0.06, 0.055, is_dark)), top_mix);
-        out_alpha = select(0.84, 0.76, is_dark);
+        out_alpha = select(0.86, 0.82, is_dark);
     }
 
     let bump = select(

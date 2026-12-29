@@ -5,52 +5,6 @@ use std::sync::{OnceLock, RwLock};
 
 const LIQUID_GLASS_CARD_WGSL: &str = include_str!("../shaders/liquid_glass.wgsl");
 
-const LIQUID_GLASS_PILL_WGSL: &str = r#"
-struct Uniforms { style: vec4f, tint: vec4f, energy: f32, }
-fn cover_edge(d: f32, px: f32) -> f32 { return 1.0 - smoothstep(-0.8 * px, 0.8 * px, d); }
-fn pill_line(d: f32, width: f32, px: f32) -> f32 {
-    let line = 7.0 * (cover_edge(d - width * 0.173, px) + cover_edge(d - width * 0.827, px)) + 16.0 * cover_edge(d - width * 0.5, px);
-    return max(line / 30.0 - cover_edge(d, px), 0.0);
-}
-fn sd_round_box(p: vec2f, b: vec2f, r: f32) -> f32 {
-    let rr = min(r, min(b.x, b.y));
-    let q = abs(p) - b + vec2f(rr);
-    return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - rr;
-}
-fn shade(uv: vec2f) -> vec4f {
-    let size = max(nsh.size, vec2f(1.0));
-    let half_sz = size * 0.5;
-    let local = (uv - vec2f(0.5)) * size;
-    let px = 1.0 / max(nsh.scale, 1.0);
-    let radius = uniforms.style.x;
-    let is_dark = uniforms.style.y > 0.5;
-    let shine = uniforms.style.z;
-    let opacity = uniforms.style.w;
-    let energy = clamp(uniforms.energy, 0.0, 1.0);
-    let d = sd_round_box(local, half_sz, radius);
-    let cover = cover_edge(d, px);
-    if (cover <= 0.0) { return vec4f(0.0); }
-    let e = 0.7;
-    let n = normalize(vec2f(
-        sd_round_box(local + vec2f(e, 0.0), half_sz, radius) - d,
-        sd_round_box(local + vec2f(0.0, e), half_sz, radius) - d
-    ) + vec2f(1e-6, 0.0));
-    let within = max(-d, 0.0);
-    var col = mix(uniforms.tint.rgb, vec3f(1.0), (1.0 - smoothstep(0.0, 0.85, uv.y)) * select(0.28, 0.14, is_dark));
-    col = col * (1.0 - smoothstep(0.45, 1.0, uv.y) * select(0.05, 0.12, is_dark));
-    if (energy > 0.002) {
-        let sweep = mix(-0.25, 1.25, 1.0 - energy);
-        let caustic = exp(-pow((uv.x * 0.7 + uv.y * 0.3 - sweep) / 0.18, 2.0)) * sin(energy * 3.14159265);
-        col = min(col + vec3f(caustic * select(0.28, 0.40, is_dark)), vec3f(1.0));
-    }
-    let facing = dot(n, normalize(vec2f(-0.2, -0.98)));
-    let rim = (pill_line(-d, 1.0 * max(px, 0.7), px) / max(cover, 1e-4)) * (shine + energy * 0.55) * (0.35 + 0.65 * max(facing, 0.0) * max(facing, 0.0));
-    let sheen = max(-n.y, 0.0) * max(1.0 - within / 5.0, 0.0) * select(0.16, 0.08, is_dark);
-    col = min(col + vec3f(rim + sheen), vec3f(1.0)) * (1.0 - pill_line(-d, 0.8, px) * select(0.08, 0.18, is_dark));
-    return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), clamp(cover * opacity, 0.0, 1.0));
-}
-"#;
-
 const AMBIENT_MESH_WGSL: &str = r#"
 struct Uniforms { mode: vec4f, }
 fn ribbon_layer(r: f32, r0: f32, hw: f32, edge_w: f32) -> vec2f {
@@ -120,10 +74,6 @@ fn shade(uv: vec2f) -> vec4f {
 pub fn card_shader() -> Option<Shader> {
     static S: OnceLock<Option<Shader>> = OnceLock::new();
     S.get_or_init(|| Shader::compile(LIQUID_GLASS_CARD_WGSL).ok()).clone()
-}
-pub fn pill_shader() -> Option<Shader> {
-    static S: OnceLock<Option<Shader>> = OnceLock::new();
-    S.get_or_init(|| Shader::compile(LIQUID_GLASS_PILL_WGSL).ok()).clone()
 }
 pub fn ambient_mesh_shader() -> Option<Shader> {
     static S: OnceLock<Option<Shader>> = OnceLock::new();
@@ -223,29 +173,31 @@ pub fn choose_glass_dark(levels: GlassLevels, system_dark: bool) -> bool {
 pub fn card_uniforms_with_aim(dark: bool, levels: Option<GlassLevels>, radius: f32, has_backdrop: bool, aim: [f32; 4]) -> GlassCardUniforms {
     let busy = levels.map(|lv| smoothstep(0.1, 0.4, lv.detail)).unwrap_or(0.0);
     let veil = (busy * 12.0).round() / 64.0;
-    let frost = if has_backdrop { 10.5 + busy * 5.0 } else { 11.0 };
+    let frost = if has_backdrop { 3.0 + busy * 3.0 } else { 4.0 };
+    let bezel = radius.min(18.0).max(10.0);
     if dark {
         GlassCardUniforms {
-            params: [radius, 18.0, frost, 0.09],
-            tone: [0.09 * (1.0 - veil), 0.40 * (1.0 - veil), 0.24 * (1.0 - veil), 1.14 * (1.0 - veil)],
-            light: [0.42, 0.14, 0.16, 1.0],
-            tint: [0.125, 0.125, 0.132, if has_backdrop { 1.0 } else { 0.0 }],
+            params: [radius, bezel, frost, 0.08],
+            tone: [0.06, 0.22 - 0.06 * veil, 1.0 - veil, 0.03],
+            light: [0.44, 0.15, 0.18, 1.0],
+            tint: [0.07, 0.07, 0.08, if has_backdrop { 1.0 } else { 0.0 }],
             aim,
         }
     } else {
         GlassCardUniforms {
-            params: [radius, 18.0, frost, 0.09],
-            tone: [0.66 * (1.0 - veil) + veil, 0.36 * (1.0 - veil), 0.04 * (1.0 - veil), 1.16 * (1.0 - veil)],
-            light: [0.38, 0.15, 0.07, 0.0],
-            tint: [0.985, 0.988, 0.996, if has_backdrop { 1.0 } else { 0.0 }],
+            params: [radius, bezel, frost, 0.08],
+            tone: [0.80 + 0.06 * veil, 0.94, 1.0 - veil, 0.03],
+            light: [0.40, 0.16, 0.08, 0.0],
+            tint: [0.98, 0.98, 0.99, if has_backdrop { 1.0 } else { 0.0 }],
             aim,
         }
     }
 }
 
+const ICON_STROKE: &str = "2";
 type IconKey = (u8, Box<str>, bool);
 
-fn svg_icon_cached(id: u8, color: &str, filled: bool, stroke_w: &str, body: &str) -> ImageSrc {
+fn svg_icon_cached(id: u8, color: &str, filled: bool, body: &str) -> ImageSrc {
     static CACHE: OnceLock<RwLock<HashMap<IconKey, ImageSrc>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| RwLock::new(HashMap::with_capacity(32)));
     {
@@ -255,7 +207,7 @@ fn svg_icon_cached(id: u8, color: &str, filled: bool, stroke_w: &str, body: &str
         }
     }
     let fill = if filled { color } else { "none" };
-    let img = ImageSrc::svg_markup(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{fill}" stroke="{color}" stroke-width="{stroke_w}" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#));
+    let img = ImageSrc::svg_markup(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{fill}" stroke="{color}" stroke-width="{ICON_STROKE}" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#));
     let mut guard = cache.write().unwrap_or_else(|e| e.into_inner());
     if guard.len() > 256 {
         guard.clear();
@@ -264,23 +216,25 @@ fn svg_icon_cached(id: u8, color: &str, filled: bool, stroke_w: &str, body: &str
     img
 }
 
-pub fn icon_copy(c: &str) -> ImageSrc { svg_icon_cached(1, c, false, "1.8", r#"<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>"#) }
-pub fn icon_check(c: &str) -> ImageSrc { svg_icon_cached(2, c, false, "2.2", r#"<path d="M20 6 9 17l-5-5"/>"#) }
-pub fn icon_close(c: &str) -> ImageSrc { svg_icon_cached(3, c, false, "1.9", r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#) }
-pub fn icon_pin(c: &str, f: bool) -> ImageSrc { svg_icon_cached(4, c, f, "1.8", r#"<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>"#) }
+pub fn icon_copy(c: &str) -> ImageSrc { svg_icon_cached(1, c, false, r#"<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>"#) }
+pub fn icon_check(c: &str) -> ImageSrc { svg_icon_cached(2, c, false, r#"<path d="M20 6 9 17l-5-5"/>"#) }
+pub fn icon_close(c: &str) -> ImageSrc { svg_icon_cached(3, c, false, r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#) }
+pub fn icon_pin(c: &str, f: bool) -> ImageSrc { svg_icon_cached(4, c, f, r#"<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>"#) }
 pub fn icon_eye(c: &str, v: bool) -> ImageSrc {
-    if v { svg_icon_cached(5, c, false, "1.8", r#"<path d="M2.06 12.35a1 1 0 0 1 0-.7C3.42 7.6 7.36 5 12 5s8.58 2.6 9.94 6.65a1 1 0 0 1 0 .7C20.58 16.4 16.64 19 12 19s-8.58-2.6-9.94-6.65z"/><circle cx="12" cy="12" r="3"/>"#) }
-    else { svg_icon_cached(6, c, false, "1.8", r#"<path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c4.64 0 8.58 2.6 9.94 6.65a1 1 0 0 1 0 .7 10.67 10.67 0 0 1-1.91 3.31"/><path d="M14.12 14.12a3 3 0 0 1-4.24-4.24"/><path d="M6.61 6.61A10.74 10.74 0 0 0 2.06 11.65a1 1 0 0 0 0 .7C3.42 16.4 7.36 19 12 19a10.4 10.4 0 0 0 5.39-1.61"/><path d="M2 2l20 20"/>"#) }
+    if v { svg_icon_cached(5, c, false, r#"<path d="M2.06 12.35a1 1 0 0 1 0-.7C3.42 7.6 7.36 5 12 5s8.58 2.6 9.94 6.65a1 1 0 0 1 0 .7C20.58 16.4 16.64 19 12 19s-8.58-2.6-9.94-6.65z"/><circle cx="12" cy="12" r="3"/>"#) }
+    else { svg_icon_cached(6, c, false, r#"<path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c4.64 0 8.58 2.6 9.94 6.65a1 1 0 0 1 0 .7 10.67 10.67 0 0 1-1.91 3.31"/><path d="M14.12 14.12a3 3 0 0 1-4.24-4.24"/><path d="M6.61 6.61A10.74 10.74 0 0 0 2.06 11.65a1 1 0 0 0 0 .7C3.42 16.4 7.36 19 12 19a10.4 10.4 0 0 0 5.39-1.61"/><path d="M2 2l20 20"/>"#) }
 }
-pub fn icon_refresh(c: &str) -> ImageSrc { svg_icon_cached(7, c, false, "1.8", r#"<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>"#) }
-pub fn icon_sparkles(c: &str) -> ImageSrc { svg_icon_cached(8, c, false, "1.8", r#"<path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.14 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z"/>"#) }
-pub fn icon_sliders(c: &str) -> ImageSrc { svg_icon_cached(9, c, false, "1.8", r#"<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>"#) }
-pub fn icon_star(c: &str, f: bool) -> ImageSrc { svg_icon_cached(10, c, f, "1.8", r#"<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#) }
-pub fn icon_volume(c: &str) -> ImageSrc { svg_icon_cached(11, c, false, "1.8", r#"<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>"#) }
-pub fn icon_book(c: &str) -> ImageSrc { svg_icon_cached(12, c, false, "1.8", r#"<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>"#) }
-pub fn icon_wrench(c: &str) -> ImageSrc { svg_icon_cached(13, c, false, "1.8", r#"<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>"#) }
-pub fn icon_search(c: &str) -> ImageSrc { svg_icon_cached(14, c, false, "1.9", r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>"#) }
-pub fn icon_external(c: &str) -> ImageSrc { svg_icon_cached(15, c, false, "1.8", r#"<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#) }
+pub fn icon_refresh(c: &str) -> ImageSrc { svg_icon_cached(7, c, false, r#"<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>"#) }
+pub fn icon_layers(c: &str) -> ImageSrc { svg_icon_cached(8, c, false, r#"<path d="m12 3 8 4.5-8 4.5-8-4.5Z"/><path d="m4 12 8 4.5 8-4.5"/><path d="m4 16.5 8 4.5 8-4.5"/>"#) }
+pub fn icon_cpu(c: &str) -> ImageSrc { svg_icon_cached(16, c, false, r#"<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>"#) }
+pub fn icon_loader(c: &str) -> ImageSrc { svg_icon_cached(17, c, false, r#"<path d="M21 12a9 9 0 1 1-6.22-8.56"/>"#) }
+pub fn icon_sliders(c: &str) -> ImageSrc { svg_icon_cached(9, c, false, r#"<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>"#) }
+pub fn icon_star(c: &str, f: bool) -> ImageSrc { svg_icon_cached(10, c, f, r#"<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#) }
+pub fn icon_volume(c: &str) -> ImageSrc { svg_icon_cached(11, c, false, r#"<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>"#) }
+pub fn icon_book(c: &str) -> ImageSrc { svg_icon_cached(12, c, false, r#"<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>"#) }
+pub fn icon_wrench(c: &str) -> ImageSrc { svg_icon_cached(13, c, false, r#"<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>"#) }
+pub fn icon_search(c: &str) -> ImageSrc { svg_icon_cached(14, c, false, r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>"#) }
+pub fn icon_external(c: &str) -> ImageSrc { svg_icon_cached(15, c, false, r#"<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#) }
 
 pub fn icon_mark_themed(is_dark: bool) -> ImageSrc {
     static DARK: OnceLock<ImageSrc> = OnceLock::new();
@@ -305,7 +259,7 @@ mod tests {
 
     #[test]
     fn shaders_compile_and_are_static() {
-        for wgsl in [LIQUID_GLASS_CARD_WGSL, LIQUID_GLASS_PILL_WGSL, AMBIENT_MESH_WGSL] {
+        for wgsl in [LIQUID_GLASS_CARD_WGSL, AMBIENT_MESH_WGSL] {
             let s = Shader::compile(wgsl).expect("shader compile");
             assert!(!s.animated());
         }
@@ -324,6 +278,17 @@ mod tests {
         let aim = aim_from_cursor(180.0, 20.0, 200.0, 100.0);
         assert!(((aim[0] * aim[0] + aim[1] * aim[1]).sqrt() - 1.0).abs() < 1e-5);
         assert_eq!(card_uniforms_with_aim(true, None, 16.0, false, aim).aim, aim);
+        let calm = GlassLevels { luma: 0.2, contrast: 0.1, bright: 0.0, detail: 0.05 };
+        let busy = GlassLevels { luma: 0.2, contrast: 0.4, bright: 0.0, detail: 0.45 };
+        let u_calm = card_uniforms_with_aim(true, Some(calm), 16.0, true, aim);
+        let u_busy = card_uniforms_with_aim(true, Some(busy), 16.0, true, aim);
+        let u_light = card_uniforms_with_aim(false, Some(calm), 16.0, true, aim);
+        let u_nobd = card_uniforms_with_aim(false, Some(calm), 16.0, false, aim);
+        assert!(u_calm.params[2] == 3.0 && u_busy.params[2] > u_calm.params[2] && u_busy.params[2] <= 6.0);
+        assert!(u_calm.tone[0] < u_calm.tone[1] && u_calm.tone[1] <= 0.22);
+        assert!(u_light.tone[0] >= 0.80 && u_light.tone[0] < u_light.tone[1]);
+        assert_eq!(u_calm.tint[3], 1.0);
+        assert_eq!(u_nobd.tint[3], 0.0);
         let _ = icon_copy("#EFEFF1");
         let _ = icon_copy("#EFEFF1");
     }

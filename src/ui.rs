@@ -9,9 +9,9 @@ use crate::extractor::{
     normalize_pdf_text, prewarm_uia, replace_selection_text, SelectionFact,};
 use crate::glass::{
     aim_from_cursor, ambient_mesh_shader, card_shader, card_uniforms_with_aim,
-    choose_glass_dark, icon_book, icon_brand_mark, icon_check, icon_close, icon_copy,
-    icon_external, icon_eye, icon_mark_themed, icon_pin, icon_refresh, icon_search,
-    icon_sliders, icon_sparkles, icon_star, icon_volume, icon_wrench, pill_shader,
+    choose_glass_dark, icon_book, icon_brand_mark, icon_check, icon_close, icon_copy, icon_cpu,
+    icon_external, icon_eye, icon_layers, icon_loader, icon_mark_themed, icon_pin, icon_refresh,
+    icon_search, icon_sliders, icon_star, icon_volume, icon_wrench,
     GlassLevels, RESTING_AIM,};
 use crate::hooks::{start_hooks, HookEvent, HookShared};
 use crate::layout::{compute_popup_rect, grow_height_downward, Bounds, POPUP_SHADOW_INSET};
@@ -42,12 +42,17 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
-pub(crate) const BUBBLE_SIZE: i32 = 34;
-pub(crate) const BUBBLE_SHADOW_INSET: i32 = 28;
-pub(crate) const REWRITE_ORB_SIZE: i32 = 36;
-pub(crate) const REWRITE_ERR_W: i32 = 188;
-pub(crate) const REWRITE_PILL_H: i32 = 36;
-pub(crate) const REWRITE_PILL_SHADOW_INSET: i32 = 28;
+pub(crate) const PILL_SIZE_PX: i32 = 36;
+pub(crate) const PILL_SHADOW_INSET_PX: i32 = 28;
+pub(crate) const REWRITE_ERR_W_PX: i32 = 188;
+const GRID_PT: f32 = 4.0;
+const CARD_RADIUS_PT: f32 = 16.0;
+const CONTROL_RADIUS_PT: f32 = 8.0;
+const SCALE_BTN: f32 = 0.01;
+const SCALE_ICON: f32 = 0.04;
+const fn sp(units: f32) -> f32 { units * GRID_PT }
+const fn concentric(outer: f32, inset: f32) -> f32 { if outer > inset { outer - inset } else { 0.0 } }
+fn motion_scale(delta: f32) -> f32 { if reduce_motion() { 1.0 } else { 1.0 + delta } }
 const UI_FONT: &str = "Allo Variable, Allo, Segoe UI Variable Text, Microsoft YaHei UI";
 const MONO_FONT: &str = "Cascadia Mono, Consolas, monospace";
 pub(crate) const ALLO_FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/AlloVariable.ttf");
@@ -188,8 +193,8 @@ fn thumb_shadows(dark: bool) -> Vec<BoxShadow> {
         mk_shadows(&[(1.0, 3.0, 0.0, 0x0000_0048)])
     } else {
         mk_shadows(&[(1.0, 2.0, 0.0, 0x1818_1B14), (2.0, 5.0, -1.0, 0x1818_1B12)])}}
-fn spring_pop() -> Spring { Spring::new(280.0).damping_ratio(0.72) }
-fn spring_snappy() -> Spring { Spring::new(190.0).damping_ratio(0.84) }
+fn spring_pop() -> Spring { Spring::new(260.0).damping_ratio(0.80) }
+fn spring_snappy() -> Spring { Spring::new(210.0).damping_ratio(0.86) }
 fn spring_smooth() -> Spring { Spring::new(340.0).damping_ratio(0.92) }
 fn spring_energy() -> Spring { Spring::new(560.0).damping_ratio(0.92) }
 fn card_enter_spec(from_y: f32, from_scale: f32) -> MotionSpec {
@@ -263,24 +268,54 @@ impl Theme {
     pub(crate) fn for_mode(is_dark: bool) -> Self {
         if is_dark {
             Self {
-                is_dark: true, sidebar: Color(0x1414_16F5), canvas: Color(0x1919_1BF5), card: Color(0x2222_25F2), card_border: Color(0xFFFF_FF10),
-                well: Color(0x2323_26FF), well_hover: Color(0x2929_2DFF), well_focus: Color(0x2E2E_33FF), btn: Color(0xFFFF_FF0C), btn_hover: Color(0xFFFF_FF16), divider: Color(0xFFFF_FF0C),
-                ink: Color(0xEFEF_F1FF), ink_secondary: Color(0xEFEF_F1A6), ink_muted: Color(0xEFEF_F16E), accent: Color(0x64B5_FFFF), accent_soft: Color(0x64B5_FF24),
+                is_dark: true, sidebar: Color(0x1414_16F5), canvas: Color(0x1919_1BF5), card: Color(0x2222_25F2), card_border: Color(0xFFFF_FF12),
+                well: Color(0x2323_26FF), well_hover: Color(0x2929_2DFF), well_focus: Color(0x2E2E_33FF), btn: Color(0xFFFF_FF0C), btn_hover: Color(0xFFFF_FF16), divider: Color(0xFFFF_FF12),
+                ink: Color(0xEFEF_F1FF), ink_secondary: Color(0xEFEF_F1A6), ink_muted: Color(0xEFEF_F16E), accent: Color(0x5C94_FAFF), accent_soft: Color(0x5C94_FA24),
                 cta_bg: Color(0xEFEF_F1FF), cta_hover: Color(0xFFFF_FFFF), cta_ink: Color(0x1414_16FF), surface_selected: Color(0xFFFF_FF18), surface_selected_border: Color(0xFFFF_FF20),
-                ok: Color(0xEFEF_F1FF), ok_soft: Color(0xEFEF_F120), warn: Color(0xFBBF_24FF), warn_soft: Color(0xFBBF_2422),
-                err: Color(0xFF45_3AFF), err_soft: Color(0xFF45_3A22), pill_track: Color(0xFFFF_FF0A),
-                white: Color(0xFFFF_FFFF), ink_hex: "#EFEFF1", ink_muted_hex: "#96969C", ok_hex: "#EFEFF1", err_hex: "#FF453A",}
+                ok: Color(0x4CDB_90FF), ok_soft: Color(0x4CDB_9022), warn: Color(0xFABE_52FF), warn_soft: Color(0xFABE_5222),
+                err: Color(0xFF7A_75FF), err_soft: Color(0xFF7A_7522), pill_track: Color(0xFFFF_FF0A),
+                white: Color(0xFFFF_FFFF), ink_hex: "#EFEFF1", ink_muted_hex: "#A1A1AA", ok_hex: "#4CDB90", err_hex: "#FF7A75",}
         } else {
             Self {
-                is_dark: false, sidebar: Color(0xF3F3_F5F5), canvas: Color(0xFAFA_FBF8), card: Color(0xFFFF_FFFF), card_border: Color(0x0000_000C),
-                well: Color(0xEFEF_F2FF), well_hover: Color(0xE8E8_ECFF), well_focus: Color(0xFFFF_FFFF), btn: Color(0x0000_0008), btn_hover: Color(0x0000_0010), divider: Color(0x0000_000C),
+                is_dark: false, sidebar: Color(0xF3F3_F5F5), canvas: Color(0xFAFA_FBF8), card: Color(0xFFFF_FFFF), card_border: Color(0x0000_000E),
+                well: Color(0xEFEF_F2FF), well_hover: Color(0xE8E8_ECFF), well_focus: Color(0xFFFF_FFFF), btn: Color(0x0000_0008), btn_hover: Color(0x0000_0010), divider: Color(0x0000_000F),
                 ink: Color(0x1818_1BFF), ink_secondary: Color(0x1818_1B9E), ink_muted: Color(0x1818_1B68), accent: Color(0x007A_FFFF), accent_soft: Color(0x007A_FF1A),
                 cta_bg: Color(0x1818_1BFF), cta_hover: Color(0x2E2E_32FF), cta_ink: Color(0xFFFF_FFFF), surface_selected: Color(0xFFFF_FFFF), surface_selected_border: Color(0x0000_0012),
-                ok: Color(0x1818_1BFF), ok_soft: Color(0x1818_1B18), warn: Color(0xB453_09FF), warn_soft: Color(0xB453_0918),
-                err: Color(0xFF3B_30FF), err_soft: Color(0xFF3B_3018), pill_track: Color(0x0000_000A),
-                white: Color(0xFFFF_FFFF), ink_hex: "#18181B", ink_muted_hex: "#71717A", ok_hex: "#18181B", err_hex: "#FF3B30",}}}}
+                ok: Color(0x16A3_4AFF), ok_soft: Color(0x16A3_4A1A), warn: Color(0xB453_09FF), warn_soft: Color(0xB453_0918),
+                err: Color(0xE548_4DFF), err_soft: Color(0xE548_4D18), pill_track: Color(0x0000_000A),
+                white: Color(0xFFFF_FFFF), ink_hex: "#18181B", ink_muted_hex: "#71717A", ok_hex: "#16A34A", err_hex: "#E5484D",}}}}
 pub(crate) fn current_theme() -> Theme {
     Theme::for_mode(dark())}
+#[derive(Clone, Copy)]
+struct GlassInk {
+    ink: Color,
+    sec: Color,
+    muted: Color,
+    cluster_bg: Color,
+    fallback_bg: Color,
+    fallback_border: Color,
+    icon: &'static str,
+    accent: &'static str,
+    ok: &'static str,
+    star: &'static str,
+}
+impl GlassInk {
+    fn for_mode(is_dark: bool) -> Self {
+        if is_dark {
+            Self {
+                ink: Color(0xFFFF_FFF5), sec: Color(0xFFFF_FFBD), muted: Color(0xFFFF_FFA8),
+                cluster_bg: Color(0xFFFF_FF0C), fallback_bg: Color(0x1616_1AE8), fallback_border: Color(0xFFFF_FF18),
+                icon: "#C4C4CC", accent: "#5C94FA", ok: "#4CDB90", star: "#FABE52",
+            }
+        } else {
+            Self {
+                ink: Color(0x1414_17F5), sec: Color(0x1414_17BD), muted: Color(0x1414_17A6),
+                cluster_bg: Color(0x0000_0009), fallback_bg: Color(0xF8F8_FAE8), fallback_border: Color(0x1818_1B14),
+                icon: "#52525B", accent: "#007AFF", ok: "#16A34A", star: "#D97706",
+            }
+        }
+    }
+}
 fn ui_t(s: impl IntoReactive<SharedString> + 'static, sz: f32, wt: u16, col: impl Fn() -> Color + 'static) -> Text {
     text(s)
         .font_family(UI_FONT)
@@ -371,19 +406,21 @@ pub(crate) struct BubbleState {
     pub open: Signal<bool>,
     pub bounds: Signal<Option<Bounds>>,
     pub glass_dark: Signal<bool>,
+    pub backdrop: Signal<Option<CapturedBackdrop>>,
     pub last_cursor: Signal<(i32, i32)>,}
 impl BubbleState {
     fn new() -> Self {
-        Self { open: signal(false), bounds: signal(None), glass_dark: signal(true), last_cursor: signal((0, 0)) }}}
+        Self { open: signal(false), bounds: signal(None), glass_dark: signal(true), backdrop: signal(None), last_cursor: signal((0, 0)) }}}
 #[derive(Clone, Copy)]
 pub(crate) struct RewritePillState {
     pub fsm: Signal<RewritePillFsm>,
     pub message: Signal<String>,
     pub bounds: Signal<Option<Bounds>>,
-    pub glass_dark: Signal<bool>,}
+    pub glass_dark: Signal<bool>,
+    pub backdrop: Signal<Option<CapturedBackdrop>>,}
 impl RewritePillState {
     fn new() -> Self {
-        Self { fsm: signal(RewritePillFsm::Hidden), message: signal(String::new()), bounds: signal(None), glass_dark: signal(true) }}}
+        Self { fsm: signal(RewritePillFsm::Hidden), message: signal(String::new()), bounds: signal(None), glass_dark: signal(true), backdrop: signal(None) }}}
 #[derive(Clone, Copy)]
 pub(crate) struct OcrOverlayState {
     pub open: Signal<bool>,
@@ -430,12 +467,14 @@ pub(crate) struct LiveOcrState {
     pub watch_rect: Signal<Option<(Bounds, f32)>>,
     pub text: Signal<String>,
     pub bounds: Signal<Option<Bounds>>,
-    pub glass_dark: Signal<bool>,}
+    pub glass_dark: Signal<bool>,
+    pub backdrop: Signal<Option<CapturedBackdrop>>,
+    pub light_aim: Signal<[f32; 4]>,}
 impl LiveOcrState {
     fn new() -> Self {
         Self {
             open: signal(false), watch_rect: signal(None), text: signal(String::new()),
-            bounds: signal(None), glass_dark: signal(true),}}}
+            bounds: signal(None), glass_dark: signal(true), backdrop: signal(None), light_aim: signal(RESTING_AIM),}}}
 #[derive(Clone)]
 #[allow(dead_code)]
 pub(crate) struct DraftState {
@@ -695,10 +734,16 @@ impl AppCtx {
         let g = self.live_gen.fetch_add(1, Ordering::AcqRel) + 1;
         let (work, _) = monitor_layout_at(current_cursor_pos());
         let card_rect = compute_popup_rect(Some(rect), (rect.left, rect.bottom), work, (420, 92));
+        let cap_rect = Bounds { left: card_rect.left, top: card_rect.top, right: card_rect.right, bottom: (card_rect.top + 180).min(work.bottom) };
+        let backdrop = capture_screen_rect(cap_rect, scale);
+        let sys_dark = dark();
+        let gd = backdrop.as_ref().map(|b| choose_glass_dark(b.levels, sys_dark)).unwrap_or(sys_dark);
         self.live_ocr.watch_rect.set(Some((rect, scale)));
         self.live_ocr.bounds.set(Some(card_rect));
         self.live_ocr.text.set("Watching...".to_string());
-        self.live_ocr.glass_dark.set(dark());
+        self.live_ocr.backdrop.set(backdrop);
+        self.live_ocr.light_aim.set(RESTING_AIM);
+        self.live_ocr.glass_dark.set(gd);
         self.live_ocr.open.set(true);
         let live_gen = self.live_gen.clone();
         let cfg = self.live_cfg.get_untracked();
@@ -849,6 +894,8 @@ pub fn App() -> impl IntoElement {
                         let g = c.extract_gen.fetch_add(1, Ordering::AcqRel) + 1;
                         let ex_gen = c.extract_gen.clone();
                         let tx = c.tx.clone();
+                        let cfg = c.live_cfg.get_untracked();
+                        let (max_w, max_h) = (cfg.max_width, cfg.max_height);
                         let hide_pop = !from_drag;
                         if hide_pop { c.hide_popup(); }
                         thread::spawn(move || {
@@ -861,8 +908,8 @@ pub fn App() -> impl IntoElement {
                                 left: (r.left as f32 / scale).round() as i32, top: (r.top as f32 / scale).round() as i32, right: (r.right as f32 / scale).round() as i32,
                                 bottom: (r.bottom as f32 / scale).round() as i32,});
                             let cur = ((pt.x as f32 / scale).round() as i32, (pt.y as f32 / scale).round() as i32);
-                            let probe = compute_popup_rect(anchor, cur, work, (420, 120));
-                            let cap_rect = Bounds { left: probe.left, top: probe.top, right: probe.right, bottom: (probe.top + 260).min(work.bottom) };
+                            let probe = compute_popup_rect(anchor, cur, work, (max_w, 120));
+                            let cap_rect = Bounds { left: probe.left, top: probe.top, right: probe.right, bottom: (probe.top + max_h).min(work.bottom) };
                             let backdrop = capture_screen_rect(cap_rect, scale);
                             let _ = tx.send(UiEvent::SelectionReady { gen: g, fact, mode, work, scale, backdrop });});}
                     UiEvent::SelectionReady { gen, fact, mode, work, scale, backdrop } => {
@@ -938,7 +985,7 @@ pub fn App() -> impl IntoElement {
                             let x = work.left + (work.width() - w) / 2;
                             let y = work.top + (work.height() / 5).max(72);
                             let rect = Bounds { left: x, top: y, right: x + w, bottom: y + 60 };
-                            let backdrop = capture_screen_rect(Bounds { left: x, top: y, right: x + w, bottom: y + 220 }, scale);
+                            let backdrop = capture_screen_rect(Bounds { left: x, top: y, right: x + w, bottom: (y + 364).min(work.bottom) }, scale);
                             let sys_dark = dark();
                             let gd = backdrop.as_ref().map(|b| choose_glass_dark(b.levels, sys_dark)).unwrap_or(sys_dark);
                             c.direct.bounds.set(Some(rect));
@@ -1030,9 +1077,14 @@ pub fn App() -> impl IntoElement {
                                 let _ = tx.send(UiEvent::RewriteReady { gen: g, fact, work, scale });}});}
                     UiEvent::RewriteReady { gen, fact, work, scale } => {
                         let cur = ((fact.cursor_pt.x as f32 / scale).round() as i32, (fact.cursor_pt.y as f32 / scale).round() as i32);
-                        let rect = compute_popup_rect(None, cur, work, (REWRITE_ORB_SIZE, REWRITE_PILL_H));
+                        let rect = compute_popup_rect(None, cur, work, (PILL_SIZE_PX, PILL_SIZE_PX));
+                        let cap_rect = Bounds { left: rect.left, top: rect.top, right: (rect.left + REWRITE_ERR_W_PX).min(work.right), bottom: rect.bottom };
+                        let backdrop = capture_screen_rect(cap_rect, scale);
+                        let sys_dark = dark();
+                        let gd = backdrop.as_ref().map(|b| choose_glass_dark(b.levels, sys_dark)).unwrap_or(sys_dark);
                         c.rewrite.bounds.set(Some(rect));
-                        c.rewrite.glass_dark.set(dark());
+                        c.rewrite.backdrop.set(backdrop);
+                        c.rewrite.glass_dark.set(gd);
                         c.rewrite.message.set(String::new());
                         c.rewrite.fsm.set(RewritePillFsm::Working);
                         let cfg = c.live_cfg.get_untracked();
@@ -1068,7 +1120,7 @@ pub fn App() -> impl IntoElement {
                         c.rewrite.message.set(msg);
                         if !ok {
                             if let Some(b) = c.rewrite.bounds.get_untracked() {
-                                c.rewrite.bounds.set(Some(Bounds { left: b.left, top: b.top, right: b.left + REWRITE_ERR_W, bottom: b.bottom }));}}
+                                c.rewrite.bounds.set(Some(Bounds { left: b.left, top: b.top, right: b.left + REWRITE_ERR_W_PX, bottom: b.bottom }));}}
                         let tx = c.tx.clone();
                         thread::spawn(move || {
                             thread::sleep(Duration::from_millis(if ok { 1100 } else { 2200 }));
@@ -1089,10 +1141,13 @@ pub fn App() -> impl IntoElement {
                                 let (work, scale) = monitor_layout_at(pt);
                                 let cx = (pt.x as f32 / scale).round() as i32;
                                 let cy = (pt.y as f32 / scale).round() as i32;
-                                let rect = compute_popup_rect(None, (cx, cy), work, (BUBBLE_SIZE, BUBBLE_SIZE));
+                                let rect = compute_popup_rect(None, (cx, cy), work, (PILL_SIZE_PX, PILL_SIZE_PX));
+                                let backdrop = capture_screen_rect(rect, scale);
+                                let gd = backdrop.as_ref().map(|b| choose_glass_dark(b.levels, dark())).unwrap_or_else(dark);
                                 c.bubble.last_cursor.set((cx, cy));
                                 c.bubble.bounds.set(Some(rect));
-                                c.bubble.glass_dark.set(dark());
+                                c.bubble.backdrop.set(backdrop);
+                                c.bubble.glass_dark.set(gd);
                                 c.hook_shared.set_bubble_rect(rect.left, rect.top, rect.right, rect.bottom);
                                 c.hook_shared.set_bubble_open(true);
                                 c.bubble.open.set(true);}}},
@@ -1339,44 +1394,67 @@ fn build_live_ocr_window(ctx: &AppCtx) -> impl IntoElement {
         .content(move || {
             bind_window_bounds(desktop::current_window(), c.live_ocr.bounds, POPUP_SHADOW_INSET);
             let c_close = c.clone();
-            let dark = move || c.live_ocr.glass_dark.get();
+            let state = c.live_ocr;
+            let dark = move || state.glass_dark.get();
+            let gink = move || GlassInk::for_mode(dark());
             let m = motion().entering(card_enter_spec(6.0, 0.94));
-            let body = view().flex_1().p(px(POPUP_SHADOW_INSET as f32)).bind_motion(&m)
+            let energy = animated_value(0.0);
+            let e_press = energy;
+            let dot = view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(move || current_theme().ok);
+            let dot_el = if reduce_motion() { dot } else { dot.animate_pulse() };
+            let content = view().relative().w_full().min_h(px(64.0)).px(px(sp(4.0))).py(px(sp(3.0))).gap(px(sp(2.0))).window_drag(true)
                 .child(
-                    view().w_full()
-                        .min_h(px(64.0))
-                        .px(px(14.0))
-                        .py(px(10.0))
-                        .rounded(px(14.0))
-                        .border_curve(BorderCurve::Continuous).window_drag(true)
-                        .bg(move || if dark() { Color(0x1E1E_22EC) } else { Color(0xFAFA_FBEC) })
-                        .border_1()
-                        .border_color(move || if dark() { Color(0xFFFF_FF18) } else { Color(0x1818_1B14) })
-                        .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true)))
-                        .gap(px(6.0))
+                    view().flex_row().items_center().justify_between()
                         .child(
-                            view().flex_row().items_center().justify_between()
-                                .child(
-                                    view().flex_row().items_center()
-                                        .gap(px(6.0))
-                                        .child(view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(move || current_theme().ok).animate_pulse())
-                                        .child(ui_t("Live", 11.0, 580, move || if dark() { Color(0xEFEF_F1AA) } else { Color(0x1818_1B99) })),)
-                                .child(popup_icon_btn("Close", move || icon_close(if dark() { "#A1A1AA" } else { "#71717A" }), move || {
-                                    let _ = c_close.tx.send(UiEvent::LiveOcrStop);})),)
-                        .child(ui_t(move || c.live_ocr.text.get(), 13.5, 450, move || if dark() { Color(0xEFEF_F1FF) } else { Color(0x1818_1BFF) })),);
-            body})}
+                            view().flex_row().items_center()
+                                .gap(px(6.0))
+                                .child(dot_el)
+                                .child(ui_t("Live", 11.0, 600, move || gink().muted)),)
+                        .child(popup_icon_btn("Close", move || icon_close(gink().icon), move || {
+                            let _ = c_close.tx.send(UiEvent::LiveOcrStop);})),)
+                .child(ui_t(move || state.text.get(), 13.5, 480, move || gink().ink));
+            let drive_aim = make_aim_driver(state.light_aim, Some(state.open));
+            let on_move = move |ev: &MouseEvent| {
+                let (w, h) = state.bounds.get_untracked().map(|r| (r.width() as f32, r.height().max(92) as f32)).unwrap_or((420.0, 92.0));
+                drive_aim(aim_from_cursor(ev.position.x.0, ev.position.y.0, w, h));};
+            let card = if let Some(s) = card_shader() {
+                let u = move || {
+                    let bd = state.backdrop.get();
+                    card_uniforms_with_aim(dark(), bd.as_ref().map(|b| b.levels), CARD_RADIUS_PT, bd.is_some(), state.light_aim.get())};
+                view().relative().w_full().rounded(px(CARD_RADIUS_PT)).border_curve(BorderCurve::Continuous).overflow_hidden()
+                    .bg(move || if state.backdrop.get().is_some() { Color(0x0000_0000) } else { gink().fallback_bg })
+                    .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true)))
+                    .on_mouse_move(on_move)
+                    .on_press_down(move || trigger_energy(&e_press))
+                    .child(image(move || state.backdrop.get().map(|c| c.image).unwrap_or_else(|| ImageSrc::rgba(1, 1, vec![0, 0, 0, 0])))
+                        .w(move || px(state.backdrop.get().map(|c| c.logical_width).unwrap_or(420.0)))
+                        .h(move || px(state.backdrop.get().map(|c| c.logical_height).unwrap_or(180.0)))
+                        .absolute().top(px(0.0)).left(px(0.0)).pointer_events(PointerEvents::None))
+                    .child(shader().source(s)
+                        .uniform("params", move || u().params).uniform("tone", move || u().tone)
+                        .uniform("light", move || u().light).uniform("tint", move || u().tint)
+                        .uniform("aim", move || state.light_aim.get()).uniform("energy", &energy)
+                        .on_error(|e: &ShaderErrorEvent| eprintln!("SHADER_ERR(live_ocr): {}", e.message))
+                        .absolute().inset(px(0.0)).pointer_events(PointerEvents::None))
+                    .child(content).into_element()
+            } else {
+                content.rounded(px(CARD_RADIUS_PT)).border_curve(BorderCurve::Continuous)
+                    .bg(move || gink().fallback_bg)
+                    .border_1().border_color(move || gink().fallback_border)
+                    .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true))).into_element()};
+            view().flex_1().p(px(POPUP_SHADOW_INSET as f32)).bind_motion(&m).child(card)})}
 fn build_bubble_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
-    let outer = (BUBBLE_SIZE + BUBBLE_SHADOW_INSET * 2) as f32;
+    let outer = (PILL_SIZE_PX + PILL_SHADOW_INSET_PX * 2) as f32;
     desktop::window()
         .id("bubble").title("zvera-bubble").kind(WindowKind::Popup)
         .default_size(size(px(outer), px(outer)))
         .attributes(floating_attrs(false, true))
         .open(ctx.bubble.open)
         .content(move || {
-            bind_window_bounds(desktop::current_window(), c.bubble.bounds, BUBBLE_SHADOW_INSET);
+            bind_window_bounds(desktop::current_window(), c.bubble.bounds, PILL_SHADOW_INSET_PX);
             let tx = c.tx.clone();
-            view().flex_1().items_center().justify_center().child(render_bubble_pill(c.bubble.glass_dark, move || {
+            view().flex_1().items_center().justify_center().child(render_bubble_pill(c.bubble.glass_dark, c.bubble.backdrop, move || {
                 let _ = tx.send(UiEvent::BubbleClicked);}))})}
 fn build_ocr_overlay_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
@@ -1441,129 +1519,162 @@ fn build_ocr_overlay_window(ctx: &AppCtx) -> impl IntoElement {
                             .rounded(px(4.0))},))})}
 fn build_rewrite_window(ctx: &AppCtx) -> impl IntoElement {
     let c = ctx.clone();
-    let ow = (REWRITE_ORB_SIZE + REWRITE_PILL_SHADOW_INSET * 2) as f32;
-    let oh = (REWRITE_PILL_H + REWRITE_PILL_SHADOW_INSET * 2) as f32;
+    let outer = (PILL_SIZE_PX + PILL_SHADOW_INSET_PX * 2) as f32;
     desktop::window()
         .id("rewrite-pill").title("zvera-rewrite-pill").kind(WindowKind::Popup)
-        .default_size(size(px(ow), px(oh)))
+        .default_size(size(px(outer), px(outer)))
         .attributes(floating_attrs(false, true))
         .open(move || c.rewrite.fsm.get() != RewritePillFsm::Hidden)
         .content({
             let c = ctx.clone();
             move || {
                 let rw_fsm = c.rewrite.fsm;
-                bind_window_bounds_smooth(desktop::current_window(), c.rewrite.bounds, move || rw_fsm.get() != RewritePillFsm::Hidden, REWRITE_PILL_SHADOW_INSET);
-                view().flex_1().p(px(REWRITE_PILL_SHADOW_INSET as f32))
+                bind_window_bounds_smooth(desktop::current_window(), c.rewrite.bounds, move || rw_fsm.get() != RewritePillFsm::Hidden, PILL_SHADOW_INSET_PX);
+                view().flex_1().p(px(PILL_SHADOW_INSET_PX as f32))
                     .items_center().justify_center()
-                    .child(render_rewrite_pill(c.rewrite.fsm, c.rewrite.message, c.rewrite.glass_dark))}})}
-pub(crate) fn render_rewrite_pill(fsm: Signal<RewritePillFsm>, message: Signal<String>, glass_dark: Signal<bool>) -> impl IntoElement {
+                    .child(render_rewrite_pill(c.rewrite.fsm, c.rewrite.message, c.rewrite.glass_dark, c.rewrite.backdrop))}})}
+pub(crate) fn render_rewrite_pill(fsm: Signal<RewritePillFsm>, message: Signal<String>, glass_dark: Signal<bool>, backdrop: Signal<Option<CapturedBackdrop>>) -> impl IntoElement {
     let dark = move || glass_dark.get();
+    let gink = move || GlassInk::for_mode(dark());
     let is_err = move || fsm.get() == RewritePillFsm::Err;
+    let pill_r = PILL_SIZE_PX as f32 * 0.5;
     let m = motion();
     let energy = animated_value(0.0);
     effect(move || {
+        let rm = reduce_motion();
         match fsm.get() {
             RewritePillFsm::Working => {
-                play_enter(&m, 5.0, 0.72);
-                trigger_energy(&energy);
+                if rm { m.reset(); energy.set(0.0); } else { play_enter(&m, 5.0, 0.72); trigger_energy(&energy); }
             }
             RewritePillFsm::Done => {
-                m.value(MotionChannel::Opacity).set(1.0);
-                m.value(MotionChannel::Scale).set(0.72);
-                let _ = m.play(MotionSpec::new(KeyframeTiming::new(260.0)).values(MotionChannel::Opacity, [1.0, 1.0]).values(MotionChannel::Scale, [0.72, 1.0]).spring(spring_pop()));
-                trigger_energy(&energy);
+                if rm {
+                    m.reset();
+                    energy.set(0.0);
+                } else {
+                    m.value(MotionChannel::Opacity).set(1.0);
+                    m.value(MotionChannel::Scale).set(0.72);
+                    let _ = m.play(MotionSpec::new(KeyframeTiming::new(260.0)).values(MotionChannel::Opacity, [1.0, 1.0]).values(MotionChannel::Scale, [0.72, 1.0]).spring(spring_pop()));
+                    trigger_energy(&energy);
+                }
             }
             RewritePillFsm::Err => {
-                m.value(MotionChannel::Opacity).set(1.0);
-                m.value(MotionChannel::TranslateX).set(-4.0);
-                let _ = m.play(MotionSpec::new(KeyframeTiming::new(260.0)).values(MotionChannel::TranslateX, [-4.0, 4.0, -2.0, 0.0]));
+                if rm {
+                    m.reset();
+                } else {
+                    m.value(MotionChannel::Opacity).set(1.0);
+                    m.value(MotionChannel::TranslateX).set(-4.0);
+                    let _ = m.play(MotionSpec::new(KeyframeTiming::new(260.0)).values(MotionChannel::TranslateX, [-4.0, 4.0, -2.0, 0.0]));
+                }
             }
             RewritePillFsm::Hidden => {}
         }
     });
     let core = view()
-        .h(px(REWRITE_PILL_H as f32))
-        .w(move || if is_err() { px(REWRITE_ERR_W as f32) } else { px(REWRITE_ORB_SIZE as f32) })
-        .px(move || if is_err() { px(12.0) } else { px(0.0) })
-        .rounded(px(REWRITE_PILL_H as f32 * 0.5))
+        .h(px(PILL_SIZE_PX as f32))
+        .w(move || if is_err() { px(REWRITE_ERR_W_PX as f32) } else { px(PILL_SIZE_PX as f32) })
+        .px(move || if is_err() { px(sp(3.0)) } else { px(0.0) })
+        .rounded(px(pill_r))
         .border_curve(BorderCurve::Continuous).items_center().justify_center().flex_row()
         .gap(px(6.0))
-        .border_1()
-        .border_color(move || if dark() { Color(0xFFFF_FF20) } else { Color(0x1818_1B18) })
         .accessibility_live_region(|| LiveRegion::Polite)
         .child(when(
             move || fsm.get() == RewritePillFsm::Done,
-            move || svg(icon_check(if dark() { "#EFEFF1" } else { "#18181B" })).size(px(16.0)),))
+            move || svg(icon_check(gink().ok)).size(px(16.0)),))
         .child(when(
             move || fsm.get() == RewritePillFsm::Working,
-            move || svg(icon_sparkles(if dark() { "#64B5FF" } else { "#007AFF" })).size(px(15.0)).animate_spin(),))
+            move || {
+                let sp_icon = svg(icon_loader(gink().accent)).size(px(15.0));
+                if reduce_motion() { sp_icon } else { sp_icon.animate_spin() }
+            },))
         .child(when(
             is_err,
             move || ui_t(move || message.get(), 11.5, 500, move || current_theme().err),));
-    if let Some(s) = pill_shader() {
-        let fg = core;
+    if let Some(s) = card_shader() {
+        let u = move || {
+            let bd = backdrop.get();
+            card_uniforms_with_aim(dark(), bd.as_ref().map(|b| b.levels), pill_r, bd.is_some(), RESTING_AIM)};
         view().relative()
-            .h(px(REWRITE_PILL_H as f32))
-            .w(move || if is_err() { px(REWRITE_ERR_W as f32) } else { px(REWRITE_ORB_SIZE as f32) })
-            .rounded(px(REWRITE_PILL_H as f32 * 0.5))
+            .h(px(PILL_SIZE_PX as f32))
+            .w(move || if is_err() { px(REWRITE_ERR_W_PX as f32) } else { px(PILL_SIZE_PX as f32) })
+            .rounded(px(pill_r))
+            .border_curve(BorderCurve::Continuous)
             .overflow_hidden()
-            .bg(move || if dark() { Color(0x1818_1CE8) } else { Color(0xF8F8_FAE8) })
+            .bg(move || if backdrop.get().is_some() { Color(0x0000_0000) } else { gink().fallback_bg })
             .shadow(pill_shadows(false)).dark(|s| s.shadow(pill_shadows(true)))
             .bind_motion(&m)
+            .child(image(move || backdrop.get().map(|c| c.image).unwrap_or_else(|| ImageSrc::rgba(1, 1, vec![0, 0, 0, 0])))
+                .w(move || px(backdrop.get().map(|c| c.logical_width).unwrap_or(REWRITE_ERR_W_PX as f32)))
+                .h(move || px(backdrop.get().map(|c| c.logical_height).unwrap_or(PILL_SIZE_PX as f32)))
+                .absolute().top(px(0.0)).left(px(0.0)).pointer_events(PointerEvents::None))
             .child(
                 shader().source(s)
-                    .uniform("style", move || [REWRITE_PILL_H as f32 * 0.5, if dark() { 1.0 } else { 0.0 }, 0.46, 0.94])
-                    .uniform("tint", move || if dark() { [0.125, 0.125, 0.138, 1.0] } else { [0.985, 0.988, 0.996, 1.0] })
-                    .uniform("energy", &energy)
+                    .uniform("params", move || u().params).uniform("tone", move || u().tone)
+                    .uniform("light", move || u().light).uniform("tint", move || u().tint)
+                    .uniform("aim", move || RESTING_AIM).uniform("energy", &energy)
                     .on_error(|e: &ShaderErrorEvent| eprintln!("SHADER_ERR(pill): {}", e.message))
                     .absolute()
-                    .inset(px(0.0)),)
-            .child(fg).into_element()
+                    .inset(px(0.0))
+                    .pointer_events(PointerEvents::None))
+            .child(core).into_element()
     } else {
-        core.bg(move || if dark() { Color(0x1A1A_1EE8) } else { Color(0xF8F8_FAE8) })
+        core.border_1()
+            .border_color(move || gink().fallback_border)
+            .bg(move || gink().fallback_bg)
             .shadow(pill_shadows(false)).dark(|s| s.shadow(pill_shadows(true)))
             .bind_motion(&m).into_element()}}
-pub(crate) fn render_bubble_pill(glass_dark: Signal<bool>, on_click: impl Fn() + 'static) -> impl IntoElement {
+pub(crate) fn render_bubble_pill(glass_dark: Signal<bool>, backdrop: Signal<Option<CapturedBackdrop>>, on_click: impl Fn() + 'static) -> impl IntoElement {
     let dark = move || glass_dark.get();
+    let gink = move || GlassInk::for_mode(dark());
+    let pill_r = PILL_SIZE_PX as f32 * 0.5;
     let m = motion();
     let energy = animated_value(0.0);
-    play_enter(&m, 8.0, 0.45);
+    let e_press = energy;
+    play_enter(&m, 8.0, 0.55);
     trigger_energy(&energy);
     let inner = button()
         .accessibility_label("Translate")
-        .w(px(BUBBLE_SIZE as f32))
-        .h(px(BUBBLE_SIZE as f32))
-        .rounded(px(BUBBLE_SIZE as f32 * 0.5))
+        .w(px(PILL_SIZE_PX as f32))
+        .h(px(PILL_SIZE_PX as f32))
+        .rounded(px(pill_r))
         .items_center().justify_center()
         .bg(Color(0x0000_0000))
-        .border_1()
-        .border_color(move || if dark() { Color(0xFFFF_FF22) } else { Color(0x1818_1B1A) })
         .transition().ease_spring(spring_snappy())
-        .hover(|s| s.scale(1.12))
-        .active(|s| s.scale(0.90))
+        .hover(|s| s.scale(motion_scale(SCALE_ICON)))
+        .active(|s| s.scale(motion_scale(-SCALE_ICON)))
+        .on_press_down(move || trigger_energy(&e_press))
         .on_press(move || on_click())
-        .child(svg(icon_mark_themed(true)).size(px(18.0)));
-    if let Some(s) = pill_shader() {
+        .child(svg(move || icon_mark_themed(dark())).size(px(18.0)));
+    if let Some(s) = card_shader() {
+        let u = move || {
+            let bd = backdrop.get();
+            card_uniforms_with_aim(dark(), bd.as_ref().map(|b| b.levels), pill_r, bd.is_some(), RESTING_AIM)};
         view().relative()
-            .w(px(BUBBLE_SIZE as f32))
-            .h(px(BUBBLE_SIZE as f32))
-            .rounded(px(BUBBLE_SIZE as f32 * 0.5))
+            .w(px(PILL_SIZE_PX as f32))
+            .h(px(PILL_SIZE_PX as f32))
+            .rounded(px(pill_r))
+            .border_curve(BorderCurve::Continuous)
             .overflow_hidden()
-            .bg(move || if dark() { Color(0x1A1A_1EE8) } else { Color(0xF8F8_FAE8) })
+            .bg(move || if backdrop.get().is_some() { Color(0x0000_0000) } else { gink().fallback_bg })
             .shadow(pill_shadows(false)).dark(|s| s.shadow(pill_shadows(true)))
             .bind_motion(&m)
+            .child(image(move || backdrop.get().map(|c| c.image).unwrap_or_else(|| ImageSrc::rgba(1, 1, vec![0, 0, 0, 0])))
+                .w(move || px(backdrop.get().map(|c| c.logical_width).unwrap_or(PILL_SIZE_PX as f32)))
+                .h(move || px(backdrop.get().map(|c| c.logical_height).unwrap_or(PILL_SIZE_PX as f32)))
+                .absolute().top(px(0.0)).left(px(0.0)).pointer_events(PointerEvents::None))
             .child(
                 shader().source(s)
-                    .uniform("style", move || [BUBBLE_SIZE as f32 * 0.5, if dark() { 1.0 } else { 0.0 }, 0.48, 0.94])
-                    .uniform("tint", move || if dark() { [0.125, 0.125, 0.138, 1.0] } else { [0.985, 0.988, 0.996, 1.0] })
-                    .uniform("energy", &energy)
+                    .uniform("params", move || u().params).uniform("tone", move || u().tone)
+                    .uniform("light", move || u().light).uniform("tint", move || u().tint)
+                    .uniform("aim", move || RESTING_AIM).uniform("energy", &energy)
                     .on_error(|e: &ShaderErrorEvent| eprintln!("SHADER_ERR(bubble): {}", e.message))
                     .absolute()
                     .inset(px(0.0))
                     .pointer_events(PointerEvents::None))
             .child(inner).into_element()
     } else {
-        inner.bg(move || if dark() { Color(0x1A1A_1EE8) } else { Color(0xF8F8_FAE8) })
+        inner.border_1()
+            .border_color(move || gink().fallback_border)
+            .bg(move || gink().fallback_bg)
             .shadow(pill_shadows(false)).dark(|s| s.shadow(pill_shadows(true)))
             .bind_motion(&m).into_element()}}
 pub(crate) struct SettingsViewBindings {
@@ -1650,7 +1761,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
         .child(
             view().gap(px(3.0))
                 .child(nav_item(tab, SettingsTab::General, "General", move || icon_sliders(current_theme().ink_hex), None))
-                .child(nav_item(tab, SettingsTab::Engine, "Engine", move || icon_sparkles(current_theme().ink_hex), None))
+                .child(nav_item(tab, SettingsTab::Engine, "Engine", move || icon_cpu(current_theme().ink_hex), None))
                 .child(nav_item(tab, SettingsTab::Vocab, "Words", move || icon_book(current_theme().ink_hex), Some(b.vocab_entries)))
                 .child(nav_item(tab, SettingsTab::Advanced, "Advanced", move || icon_wrench(current_theme().ink_hex), None)),)
         .child(view().flex_1())
@@ -1665,6 +1776,10 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
     let tab_m = motion();
     effect(move || {
         let _ = tab.get();
+        if reduce_motion() {
+            tab_m.reset();
+            return;
+        }
         tab_m.value(MotionChannel::Opacity).set(0.35);
         tab_m.value(MotionChannel::TranslateY).set(6.0);
         let _ = tab_m.play(tab_enter_spec());
@@ -1679,18 +1794,18 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
             .bg(move || current_theme().canvas)
             .child(
                 view().h(px(48.0))
-                    .px(px(24.0))
+                    .px(px(sp(6.0)))
                     .flex_row().items_center().window_drag(true)
                     .child(ui_t(header_title, 20.0, 600, move || current_theme().ink).letter_spacing(px(-0.4))),)
             .child(
                 scroll().flex_1()
-                    .px(px(24.0))
-                    .pb(px(14.0))
+                    .px(px(sp(6.0)))
+                    .pb(px(sp(3.0)))
                     .bind_motion(&tab_m)
                     .child(when(move || tab.get() == SettingsTab::General, move || {
                         let d = d_gen.clone();
                         let ol = on_login.clone();
-                        view().gap(px(12.0))
+                        view().gap(px(sp(4.0)))
                             .child(live_glass_preview())
                             .child(
                                 view().gap(px(2.0))
@@ -1715,10 +1830,10 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                         let osv = on_save_e.clone();
                         let ost = on_start.clone();
                         let osp = on_stop.clone();
-                        view().gap(px(16.0))
+                        view().gap(px(sp(5.0)))
                             .child(provider_panel(d.clone(), b.ollama_models, b.ollama_status, b.local_state, b.local_busy, b.local_status, os, ost, osp, osv.clone()))
                             .child(
-                                view().gap(px(8.0))
+                                view().gap(px(sp(2.0)))
                                     .child(ui_t("Deep", 12.0, 580, move || current_theme().ink_muted))
                                     .child(kv_row("Endpoint", well_single_input("Deep endpoint", "https://...", d.deep_endpoint, submit_cb(&osv))))
                                     .child(kv_row("Key", well_single_input("Deep key", "${API_KEY}", d.deep_api_key, submit_cb(&osv))))
@@ -1729,14 +1844,14 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                         let d = d_adv.clone();
                         let osv = on_save_a.clone();
                         let oc = on_open_cfg.clone();
-                        view().gap(px(12.0))
+                        view().gap(px(sp(3.0)))
                             .child(kv_row("Prompt", well_multiline_input("System prompt", "Translate concisely...", d.system_prompt)))
                             .child(kv_row("Temp", well_single_input("Temperature", "0.2", d.temperature, submit_cb(&osv))))
                             .child(kv_row("Proxy", well_single_input("Proxy", "http://127.0.0.1:7890", d.proxy, submit_cb(&osv))))
                             .child(kv_row("Max W", well_single_input("Max width", "420", d.max_width, submit_cb(&osv))))
                             .child(kv_row("Max H", well_single_input("Max height", "380", d.max_height, submit_cb(&osv))))
                             .child(
-                                view().flex_row().pt(px(4.0)).child(
+                                view().flex_row().pt(px(sp(2.0))).child(
                                     tonal_btn("config.toml", move || icon_external(current_theme().ink_hex), move || oc()),),)})),)
             .child(
                 view().h(px(52.0))
@@ -1886,7 +2001,7 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
     let medal = view()
         .w(px(64.0))
         .h(px(64.0))
-        .rounded(px(18.0))
+        .rounded(px(CARD_RADIUS_PT))
         .border_curve(BorderCurve::Continuous).items_center().justify_center()
         .bg(move || current_theme().card)
         .border_1()
@@ -1895,9 +2010,10 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
         .child(svg(icon_brand_mark()).size(px(40.0)));
     let seg = view()
         .w_full()
-        .h(px(34.0))
-        .p(px(3.0))
-        .rounded(px(10.0))
+        .h(px(36.0))
+        .p(px(2.0))
+        .rounded(px(sp(3.0)))
+        .border_curve(BorderCurve::Continuous)
         .bg(move || current_theme().pill_track)
         .flex_row()
         .child(seg_btn(mode, OnboardingMode::Local, "Local", true, {
@@ -1987,21 +2103,22 @@ fn vocab_pane(
             .get().into_iter()
             .filter(|e| q.is_empty() || e.word.to_lowercase().contains(&q) || e.translation.to_lowercase().contains(&q))
             .collect::<Vec<_>>()};
-    view().gap(px(12.0))
+    view().gap(px(sp(4.0)))
         .child(
-            view().flex_row().gap(px(8.0))
+            view().flex_row().gap(px(sp(2.0)))
                 .items_center()
                 .child(view().flex_1().child(well_single_input("Filter words", "Search...", query, |_| {})))
                 .child(pill_btn(move || if export_flash.get() { "Exported" } else { "Anki TSV" }, false, move || on_export())),)
         .child(when(move || !status.get().is_empty(), move || ui_t(move || status.get(), 11.5, 450, move || current_theme().err)))
         .child(
-            view().gap(px(4.0)).children(filtered().into_iter().map(move |e| {
+            view().gap(px(sp(1.0))).children(filtered().into_iter().map(move |e| {
                 let (w, id, tr, ctx_s) = (e.word, e.id, e.translation, e.context);
                 let (w2, id2, os, od) = (w.clone(), id.clone(), on_speak.clone(), on_delete.clone());
                 view().flex_row().items_center().justify_between()
-                    .px(px(10.0))
-                    .py(px(8.0))
-                    .rounded(px(10.0))
+                    .px(px(sp(3.0)))
+                    .py(px(10.0))
+                    .rounded(px(CONTROL_RADIUS_PT + 2.0))
+                    .border_curve(BorderCurve::Continuous)
                     .hover(|s| s.bg(move || current_theme().btn))
                     .child(
                         view().flex_1().min_w(px(0.0))
@@ -2017,55 +2134,62 @@ fn live_glass_preview() -> impl IntoElement {
     let aim = signal(RESTING_AIM);
     let drive_aim = make_aim_driver(aim, None);
     let energy = animated_value(0.0);
+    let gink = move || GlassInk::for_mode(dark());
+    let stage_r = CARD_RADIUS_PT + sp(2.0);
+    let preview_r = concentric(stage_r, sp(2.0));
+    let cluster_r = 14.0;
     let card_fg = view()
-        .w(px(336.0))
-        .px(px(16.0))
-        .py(px(12.0))
-        .rounded(px(14.0))
-        .border_curve(BorderCurve::Continuous)
-        .gap(px(6.0))
+        .relative()
+        .w(px(348.0))
+        .px(px(sp(4.0)))
+        .py(px(sp(3.0)))
+        .gap(px(sp(2.0)))
         .child(
             view().flex_row().items_center().justify_between()
-                .child(ui_t("Serendipity", 14.0, 600, move || current_theme().ink))
+                .child(ui_t("Serendipity", 15.0, 600, move || gink().ink))
                 .child(
-                    view().flex_row().gap(px(6.0))
-                        .child(svg(icon_volume(if dark() { "#96969C" } else { "#71717A" })).size(px(13.0)))
-                        .child(svg(icon_star(if dark() { "#96969C" } else { "#71717A" }, false)).size(px(13.0)))
-                        .child(svg(icon_copy(if dark() { "#96969C" } else { "#71717A" })).size(px(13.0)))
-                        .child(svg(icon_pin(if dark() { "#96969C" } else { "#71717A" }, false)).size(px(13.0))),),)
+                    view().h(px(cluster_r * 2.0)).px(px(2.0)).rounded(px(cluster_r)).border_curve(BorderCurve::Continuous)
+                        .flex_row().items_center().gap(px(2.0))
+                        .bg(move || gink().cluster_bg)
+                        .child(view().w(px(concentric(cluster_r, 2.0) * 2.0)).h(px(concentric(cluster_r, 2.0) * 2.0)).items_center().justify_center().child(svg(move || icon_volume(gink().icon)).size(px(14.0))))
+                        .child(view().w(px(concentric(cluster_r, 2.0) * 2.0)).h(px(concentric(cluster_r, 2.0) * 2.0)).items_center().justify_center().child(svg(move || icon_star(gink().icon, false)).size(px(14.0))))
+                        .child(view().w(px(concentric(cluster_r, 2.0) * 2.0)).h(px(concentric(cluster_r, 2.0) * 2.0)).items_center().justify_center().child(svg(move || icon_copy(gink().icon)).size(px(14.0))))
+                        .child(view().w(px(concentric(cluster_r, 2.0) * 2.0)).h(px(concentric(cluster_r, 2.0) * 2.0)).items_center().justify_center().child(svg(move || icon_pin(gink().icon, false)).size(px(14.0)))),),)
         .child(
-            view().flex_row().items_center()
-                .gap(px(8.0))
-                .child(view().h(px(18.0)).px(px(6.0)).rounded(px(5.0)).bg(move || if dark() { Color(0xFFFF_FF14) } else { Color(0x1818_1B12) }).items_center().justify_center().flex_shrink(0.0).child(ui_t("n.", 10.5, 580, move || if dark() { Color(0xEFEF_F1CC) } else { Color(0x1818_1BCC) })))
-                .child(ui_t("Happy accident; fortunate find", 12.5, 450, move || current_theme().ink_secondary)),);
+            view().flex_row().items_start()
+                .gap(px(sp(2.0)))
+                .child(pos_tag("n.", dark))
+                .child(view().flex_1().child(ui_t("Happy accident; fortunate find", 13.5, 480, move || gink().sec))),);
     let card = if let Some(s) = card_shader() {
-        let u = move || card_uniforms_with_aim(dark(), Some(preview_levels(dark())), 14.0, false, aim.get());
+        let u = move || card_uniforms_with_aim(dark(), Some(preview_levels(dark())), preview_r, true, aim.get());
         let e_click = energy;
-        view().relative().w(px(336.0)).rounded(px(14.0)).overflow_hidden().shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true)))
+        view().relative().w(px(348.0)).rounded(px(preview_r)).border_curve(BorderCurve::Continuous).overflow_hidden()
+            .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true)))
             .transition().ease_spring(spring_snappy())
-            .hover(|s| s.scale(1.015))
-            .active(|s| s.scale(0.985))
+            .hover(|s| s.scale(motion_scale(SCALE_BTN)))
+            .active(|s| s.scale(motion_scale(-SCALE_BTN)))
             .on_mouse_move(move |ev: &MouseEvent| {
-                drive_aim(aim_from_cursor(ev.position.x.0, ev.position.y.0, 336.0, 74.0));
+                drive_aim(aim_from_cursor(ev.position.x.0, ev.position.y.0, 348.0, 82.0));
             })
-            .on_press_down(move |_: &PressEvent| trigger_energy(&e_click))
+            .on_press_down(move || trigger_energy(&e_click))
             .child(shader().source(s).uniform("params", move || u().params).uniform("tone", move || u().tone).uniform("light", move || u().light).uniform("tint", move || u().tint).uniform("aim", move || aim.get()).uniform("energy", &energy).absolute().inset(px(0.0)).pointer_events(PointerEvents::None))
             .child(card_fg).into_element()
     } else {
-        card_fg.bg(move || current_theme().card).shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true))).into_element()};
-    view().relative().w_full().h(px(116.0)).rounded(px(14.0)).border_curve(BorderCurve::Continuous).overflow_hidden().border_1().border_color(move || current_theme().card_border).items_center().justify_center()
+        card_fg.rounded(px(preview_r)).border_curve(BorderCurve::Continuous).bg(move || current_theme().card).shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true))).into_element()};
+    view().relative().w_full().h(px(120.0)).rounded(px(stage_r)).border_curve(BorderCurve::Continuous).overflow_hidden()
+        .border_1().border_color(move || current_theme().card_border)
+        .items_center().justify_center()
         .child(when(|| ambient_mesh_shader().is_some(), move || shader().source(ambient_mesh_shader().unwrap()).uniform("mode", move || [if dark() { 1.0 } else { 0.0 }, 0.0, 1.0, 0.0]).absolute().inset(px(0.0))))
         .child(card)}
 fn preview_levels(is_dark: bool) -> GlassLevels {
     if is_dark { GlassLevels { luma: 0.12, contrast: 0.18, bright: 0.04, detail: 0.12 } } else { GlassLevels { luma: 0.90, contrast: 0.14, bright: 0.85, detail: 0.08 } }}
 pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> impl IntoElement {
     let dark = move || state.glass_dark.get();
-    let ink_col = move || if dark() { Color(0xEFEF_F1FF) } else { Color(0x1818_1BFF) };
-    let sec_col = move || if dark() { Color(0xEFEF_F1A8) } else { Color(0x1818_1BA6) };
-    let mut_col = move || if dark() { Color(0xEFEF_F16E) } else { Color(0x1818_1B6E) };
-    let icon_hex = move || if dark() { "#96969C" } else { "#71717A" };
+    let gink = move || GlassInk::for_mode(dark());
+    let cluster_r = 14.0;
     let m = motion();
     let energy = animated_value(0.0);
+    let e_press = energy;
     let last_open = Rc::new(std::cell::Cell::new(false));
     let last_pulse = Rc::new(std::cell::Cell::new(0u64));
     effect(move || {
@@ -2074,46 +2198,51 @@ pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> imp
         let was_open = last_open.replace(is_open);
         let prev_pg = last_pulse.replace(pg);
         if is_open && !was_open {
-            play_enter(&m, 14.0, 0.86);
+            play_enter(&m, 14.0, 0.88);
             trigger_energy(&energy);
         } else if pg != prev_pg {
-            m.value(MotionChannel::Scale).set(0.96);
-            let _ = m.play(MotionSpec::new(KeyframeTiming::new(220.0)).values(MotionChannel::Opacity, [1.0, 1.0]).values(MotionChannel::Scale, [0.96, 1.0]).spring(spring_snappy()));
+            if !reduce_motion() {
+                m.value(MotionChannel::Scale).set(0.97);
+                let _ = m.play(MotionSpec::new(KeyframeTiming::new(220.0)).values(MotionChannel::Opacity, [1.0, 1.0]).values(MotionChannel::Scale, [0.97, 1.0]).spring(spring_snappy()));
+            }
             trigger_energy(&energy);
         }
     });
-    let header = view().flex_row().items_center().justify_between().gap(px(8.0))
-        .child(view().flex_1().min_w(px(0.0)).flex_row().items_center().gap(px(8.0))
-            .child(ui_t(move || state.source.get(), 14.5, 600, ink_col))
-            .child(when(move || state.dict_entry.get().map(|d| !d.phonetic.is_empty()).unwrap_or(false), move || ui_t(move || state.dict_entry.get().map(|d| format!("/{}/", d.phonetic)).unwrap_or_default(), 12.0, 400, mut_col))))
-        .child(view().flex_row().items_center().gap(px(2.0)).flex_shrink(0.0)
-            .child(popup_icon_btn("Speak", move || icon_volume(icon_hex()), { let o = actions.on_speak.clone(); move || o() }))
-            .child(popup_icon_btn("Deep", move || icon_sparkles(if state.mode.get() == TranslateMode::Deep { if dark() { "#64B5FF" } else { "#007AFF" } } else { icon_hex() }), { let o = actions.on_deep.clone(); move || o() }))
-            .child(popup_icon_btn("Save", move || icon_star(if state.starred.get() { "#FBBF24" } else { icon_hex() }, state.starred.get()), { let o = actions.on_star.clone(); move || o() }))
-            .child(popup_icon_btn("Copy", move || if state.copied.get() { icon_check(if dark() { "#EFEFF1" } else { "#18181B" }) } else { icon_copy(icon_hex()) }, { let o = actions.on_copy.clone(); move || o() }))
-            .child(popup_icon_btn("Pin", move || icon_pin(if state.pinned.get() { if dark() { "#64B5FF" } else { "#007AFF" } } else { icon_hex() }, state.pinned.get()), { let o = actions.on_pin.clone(); move || o() })));
-    let body = view().gap(px(6.0))
+    let action_cluster = view().h(px(cluster_r * 2.0)).px(px(2.0)).rounded(px(cluster_r)).border_curve(BorderCurve::Continuous)
+        .flex_row().items_center().gap(px(2.0)).flex_shrink(0.0)
+        .bg(move || gink().cluster_bg)
+        .child(popup_icon_btn("Speak", move || icon_volume(gink().icon), { let o = actions.on_speak.clone(); move || o() }))
+        .child(popup_icon_btn("Deep", move || icon_layers(if state.mode.get() == TranslateMode::Deep { gink().accent } else { gink().icon }), { let o = actions.on_deep.clone(); move || o() }))
+        .child(popup_icon_btn("Save", move || icon_star(if state.starred.get() { gink().star } else { gink().icon }, state.starred.get()), { let o = actions.on_star.clone(); move || o() }))
+        .child(popup_icon_btn("Copy", move || if state.copied.get() { icon_check(gink().ok) } else { icon_copy(gink().icon) }, { let o = actions.on_copy.clone(); move || o() }))
+        .child(popup_icon_btn("Pin", move || icon_pin(if state.pinned.get() { gink().accent } else { gink().icon }, state.pinned.get()), { let o = actions.on_pin.clone(); move || o() }));
+    let header = view().flex_row().items_center().justify_between().gap(px(sp(2.0)))
+        .child(view().flex_1().min_w(px(0.0)).flex_row().items_center().gap(px(sp(2.0)))
+            .child(ui_t(move || state.source.get(), 15.0, 600, move || gink().ink))
+            .child(when(move || state.dict_entry.get().map(|d| !d.phonetic.is_empty()).unwrap_or(false), move || ui_t(move || state.dict_entry.get().map(|d| format!("/{}/", d.phonetic)).unwrap_or_default(), 12.0, 450, move || gink().muted))))
+        .child(action_cluster);
+    let body = view().gap(px(sp(2.0)))
         .child(when(move || state.dict_entry.get().is_some(), move || {
             let d = state.dict_entry.get().unwrap();
             let forms = d.forms.clone();
             let has_forms = !forms.is_empty();
-            view().gap(px(5.0))
+            view().gap(px(sp(2.0)))
                 .children(d.senses.into_iter().take(4).map(move |(pos, m)| {
-                    let has_p = pos.is_some();
-                    view().flex_row().items_start().gap(px(8.0))
-                        .child(when(move || has_p, move || pos_pill(pos.as_deref().unwrap_or_default(), state.glass_dark)))
-                        .child(view().flex_1().child(ui_t(m, 13.0, 450, sec_col)))}))
-                .child(when(move || has_forms, move || ui_t(forms.clone(), 11.0, 400, mut_col).pt(px(2.0))))}))
+                    view().flex_row().items_start().gap(px(sp(2.0)))
+                        .child(pos_tag(pos.as_deref().unwrap_or_default(), move || state.glass_dark.get()))
+                        .child(view().flex_1().child(ui_t(m, 13.5, 480, move || gink().sec)))}))
+                .child(when(move || has_forms, move || ui_t(forms.clone(), 11.5, 450, move || gink().muted).pt(px(sp(1.0)))))}))
         .child(when(move || state.dict_entry.get().is_none() && state.status.get() == PopupStatus::Loading, move || {
-            view().gap(px(6.0)).children((0..state.skeleton_lines.get().clamp(1, 3)).map(move |i| {
-                view().h(px(12.0)).w(relative(if i == 0 { 0.88 } else { 0.62 })).rounded(px(6.0)).bg(move || if dark() { Color(0xFFFF_FF14) } else { Color(0x1818_1B10) }).animate_pulse()}))}))
+            view().gap(px(sp(2.0))).children((0..state.skeleton_lines.get().clamp(1, 3)).map(move |i| {
+                let bar = view().h(px(12.0)).w(relative(if i == 0 { 0.88 } else { 0.62 })).rounded(px(6.0)).bg(move || if dark() { Color(0xFFFF_FF18) } else { Color(0x1414_1712) });
+                if reduce_motion() { bar } else { bar.animate_pulse() }}))}))
         .child(when(move || state.dict_entry.get().is_none() && state.status.get() != PopupStatus::Loading, move || {
             let parsed = move || parse_dict_result(&state.result.get());
-            view().flex_row().items_start().gap(px(8.0))
-                .child(when(move || state.mode.get() == TranslateMode::Dictionary && parsed().pos.is_some(), move || pos_pill(&parsed().pos.unwrap_or_default(), state.glass_dark)))
-                .child(view().flex_1().child(ui_t(move || if state.status.get() == PopupStatus::Error { state.result.get() } else if state.mode.get() == TranslateMode::Dictionary { parsed().meaning } else { state.result.get() }, 13.5, 450, move || if state.status.get() == PopupStatus::Error { current_theme().err } else { ink_col() })))
+            view().flex_row().items_start().gap(px(sp(2.0)))
+                .child(when(move || state.mode.get() == TranslateMode::Dictionary && parsed().pos.is_some(), move || pos_tag(&parsed().pos.unwrap_or_default(), move || state.glass_dark.get())))
+                .child(view().flex_1().child(ui_t(move || if state.status.get() == PopupStatus::Error { state.result.get() } else if state.mode.get() == TranslateMode::Dictionary { parsed().meaning } else { state.result.get() }, 13.5, 480, move || if state.status.get() == PopupStatus::Error { current_theme().err } else { gink().ink })))
         }));
-    let content = view().relative().w_full().px(px(16.0)).py(px(13.0)).gap(px(9.0)).child(header).child(body);
+    let content = view().relative().w_full().px(px(sp(4.0))).py(px(14.0)).gap(px(sp(3.0))).child(header).child(body);
     let drive_aim = make_aim_driver(state.light_aim, Some(state.open));
     let on_move = move |ev: &MouseEvent| {
         let (w, h) = state.bounds.get_untracked().map(|r| (r.width() as f32, r.height() as f32)).unwrap_or((420.0, 120.0));
@@ -2121,12 +2250,12 @@ pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> imp
     let card = if let Some(s) = card_shader() {
         let u = move || {
             let bd = state.backdrop.get();
-            card_uniforms_with_aim(dark(), bd.as_ref().map(|b| b.levels), 16.0, bd.is_some(), state.light_aim.get())};
-        view().relative().w_full().rounded(px(16.0)).border_curve(BorderCurve::Continuous).overflow_hidden()
-            .bg(move || if dark() { Color(0x1818_1CE8) } else { Color(0xF8F8_FAE8) })
-            .border_1().border_color(move || if dark() { Color(0xFFFF_FF18) } else { Color(0x1818_1B14) })
+            card_uniforms_with_aim(dark(), bd.as_ref().map(|b| b.levels), CARD_RADIUS_PT, bd.is_some(), state.light_aim.get())};
+        view().relative().w_full().rounded(px(CARD_RADIUS_PT)).border_curve(BorderCurve::Continuous).overflow_hidden()
+            .bg(move || if state.backdrop.get().is_some() { Color(0x0000_0000) } else { gink().fallback_bg })
             .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true)))
             .on_mouse_move(on_move)
+            .on_press_down(move || trigger_energy(&e_press))
             .child(image(move || state.backdrop.get().map(|c| c.image).unwrap_or_else(|| ImageSrc::rgba(1, 1, vec![0, 0, 0, 0])))
                 .w(move || px(state.backdrop.get().map(|c| c.logical_width).unwrap_or(420.0)))
                 .h(move || px(state.backdrop.get().map(|c| c.logical_height).unwrap_or(260.0)))
@@ -2139,37 +2268,36 @@ pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> imp
                 .absolute().inset(px(0.0)).pointer_events(PointerEvents::None))
             .child(content).into_element()
     } else {
-        content.rounded(px(16.0)).border_curve(BorderCurve::Continuous)
-            .bg(move || if dark() { Color(0x1E1E_22EE) } else { Color(0xFAFA_FBEE) })
-            .border_1().border_color(move || if dark() { Color(0xFFFF_FF18) } else { Color(0x1818_1B14) })
+        content.rounded(px(CARD_RADIUS_PT)).border_curve(BorderCurve::Continuous)
+            .bg(move || gink().fallback_bg)
+            .border_1().border_color(move || gink().fallback_border)
             .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true))).into_element()};
     view().flex_1().p(px(POPUP_SHADOW_INSET as f32)).bind_motion(&m).child(card)}
 pub(crate) fn render_direct_input_card(
     state: DirectInputState, on_change: impl Fn(&str) + 'static, on_submit: impl Fn(&str) + 'static, on_speak: impl Fn() + 'static, on_copy: impl Fn() + 'static, on_close: impl Fn() + 'static,
 ) -> impl IntoElement {
     let dark = move || state.glass_dark.get();
-    let ink_col = move || if dark() { Color(0xEFEF_F1FF) } else { Color(0x1818_1BFF) };
-    let sec_col = move || if dark() { Color(0xEFEF_F1AA) } else { Color(0x1818_1BA6) };
-    let mut_col = move || if dark() { Color(0xEFEF_F16E) } else { Color(0x1818_1B6E) };
-    let icon_hex = move || if dark() { "#96969C" } else { "#71717A" };
+    let gink = move || GlassInk::for_mode(dark());
+    let cluster_r = 14.0;
     let q_sig = state.query;
     let on_speak_rc = Rc::new(on_speak);
     let on_copy_rc = Rc::new(on_copy);
     let m = motion();
     let res_m = motion();
     let energy = animated_value(0.0);
+    let e_press = energy;
     let last_open = Rc::new(std::cell::Cell::new(false));
     effect(move || {
         let is_open = state.open.get();
         let was_open = last_open.replace(is_open);
         if is_open && !was_open {
-            play_enter(&m, -18.0, 0.88);
+            play_enter(&m, -18.0, 0.90);
             trigger_energy(&energy);
         }
     });
     effect(move || {
         if state.dict_entry.get().is_some() {
-            play_enter(&res_m, -6.0, 0.96);
+            play_enter(&res_m, -6.0, 0.97);
         }
     });
     let on_copy_wrap = {
@@ -2184,21 +2312,24 @@ pub(crate) fn render_direct_input_card(
     let content = view()
         .relative()
         .w_full()
-        .px(px(14.0))
-        .py(px(12.0))
-        .gap(px(10.0))
+        .px(px(sp(4.0)))
+        .py(px(sp(3.0)))
+        .gap(px(sp(3.0)))
         .child(
             view().flex_row().items_center()
                 .gap(px(10.0))
-                .child(svg(icon_search(icon_hex())).size(px(16.0)).flex_shrink(0.0))
+                .child(svg(move || icon_search(gink().icon)).size(px(16.0)).flex_shrink(0.0))
                 .child(
                     input().value(q_sig).placeholder("Type word or sentence...").multiline(false).label("Direct translate")
                         .flex_1()
                         .h(px(30.0))
                         .text_size(px(14.5))
-                        .text_color(ink_col).on_change(on_change)
+                        .text_color(move || gink().ink).on_change(on_change)
                         .on_submit(on_submit),)
-                .child(popup_icon_btn("Close", move || icon_close(icon_hex()), on_close)),)
+                .child(view().w(px(cluster_r * 2.0)).h(px(cluster_r * 2.0)).rounded(px(cluster_r)).border_curve(BorderCurve::Continuous)
+                    .items_center().justify_center()
+                    .bg(move || gink().cluster_bg)
+                    .child(popup_icon_btn("Close", move || icon_close(gink().icon), on_close))),)
         .child(when(
             move || state.dict_entry.get().is_some(),
             {
@@ -2207,36 +2338,35 @@ pub(crate) fn render_direct_input_card(
                 move || {
                     let os = os.clone();
                     let oc = oc.clone();
-                    view().pt(px(6.0)).border_t_1().border_color(move || if dark() { Color(0xFFFF_FF12) } else { Color(0x1818_1B0E) }).gap(px(5.0)).bind_motion(&res_m)
+                    view().pt(px(sp(1.0))).gap(px(sp(2.0))).bind_motion(&res_m)
                         .child(view().flex_row().items_center().justify_between()
-                            .child(view().flex_row().items_center().gap(px(8.0))
-                                .child(ui_t(move || state.dict_entry.get().map(|d| d.word).unwrap_or_default(), 14.0, 600, ink_col))
+                            .child(view().flex_row().items_center().gap(px(sp(2.0)))
+                                .child(ui_t(move || state.dict_entry.get().map(|d| d.word).unwrap_or_default(), 15.0, 600, move || gink().ink))
                                 .child(when(
                                     move || state.dict_entry.get().map(|d| !d.phonetic.is_empty()).unwrap_or(false),
-                                    move || ui_t(move || state.dict_entry.get().map(|d| format!("/{}/", d.phonetic)).unwrap_or_default(), 12.0, 400, mut_col))))
-                            .child(view().flex_row().gap(px(2.0))
-                                .child(popup_icon_btn("Speak", move || icon_volume(icon_hex()), move || os()))
-                                .child(popup_icon_btn("Copy", move || if state.copied.get() { icon_check(if dark() { "#EFEFF1" } else { "#18181B" }) } else { icon_copy(icon_hex()) }, move || oc()))))
+                                    move || ui_t(move || state.dict_entry.get().map(|d| format!("/{}/", d.phonetic)).unwrap_or_default(), 12.0, 450, move || gink().muted))))
+                            .child(view().h(px(cluster_r * 2.0)).px(px(2.0)).rounded(px(cluster_r)).border_curve(BorderCurve::Continuous)
+                                .flex_row().items_center().gap(px(2.0))
+                                .bg(move || gink().cluster_bg)
+                                .child(popup_icon_btn("Speak", move || icon_volume(gink().icon), move || os()))
+                                .child(popup_icon_btn("Copy", move || if state.copied.get() { icon_check(gink().ok) } else { icon_copy(gink().icon) }, move || oc()))))
                         .child(dynamic(move || {
                             let senses = state.dict_entry.get().map(|d| d.senses).unwrap_or_default();
-                            view().gap(px(4.0)).children(senses.into_iter().take(4).map(move |(pos, m)| {
-                                let has_p = pos.is_some();
-                                view().flex_row().items_start().gap(px(8.0))
-                                    .child(when(move || has_p, move || pos_pill(pos.as_deref().unwrap_or_default(), state.glass_dark)))
-                                    .child(view().flex_1().child(ui_t(m, 13.0, 450, sec_col)))}))
+                            view().gap(px(sp(2.0))).children(senses.into_iter().take(4).map(move |(pos, m)| {
+                                view().flex_row().items_start().gap(px(sp(2.0)))
+                                    .child(pos_tag(pos.as_deref().unwrap_or_default(), move || state.glass_dark.get()))
+                                    .child(view().flex_1().child(ui_t(m, 13.5, 480, move || gink().sec)))}))
                         }))
                         .child(when(
                             move || state.dict_entry.get().map(|d| !d.forms.is_empty()).unwrap_or(false),
-                            move || ui_t(move || state.dict_entry.get().map(|d| d.forms).unwrap_or_default(), 11.0, 400, mut_col)))
+                            move || ui_t(move || state.dict_entry.get().map(|d| d.forms).unwrap_or_default(), 11.5, 450, move || gink().muted).pt(px(sp(1.0)))))
                 }
             },))
         .child(when(
             move || state.dict_entry.get().is_none() && !state.result.get().is_empty(),
             move || {
-                view().pt(px(6.0))
-                    .border_t_1()
-                    .border_color(move || if dark() { Color(0xFFFF_FF12) } else { Color(0x1818_1B0E) })
-                    .child(ui_t(move || state.result.get(), 13.5, 450, ink_col))},));
+                view().pt(px(sp(1.0)))
+                    .child(ui_t(move || state.result.get(), 13.5, 480, move || gink().ink))},));
     let drive_aim = make_aim_driver(state.light_aim, Some(state.open));
     let on_move = move |ev: &MouseEvent| {
         let (w, h) = state.bounds.get_untracked().map(|r| (r.width() as f32, r.height().max(120) as f32)).unwrap_or((460.0, 120.0));
@@ -2244,15 +2374,15 @@ pub(crate) fn render_direct_input_card(
     let card = if let Some(s) = card_shader() {
         let u = move || {
             let bd = state.backdrop.get();
-            card_uniforms_with_aim(dark(), bd.as_ref().map(|b| b.levels), 16.0, bd.is_some(), state.light_aim.get())};
-        view().relative().w_full().rounded(px(16.0)).border_curve(BorderCurve::Continuous).overflow_hidden()
-            .bg(move || if dark() { Color(0x1818_1CE8) } else { Color(0xF8F8_FAE8) })
-            .border_1().border_color(move || if dark() { Color(0xFFFF_FF18) } else { Color(0x1818_1B14) })
+            card_uniforms_with_aim(dark(), bd.as_ref().map(|b| b.levels), CARD_RADIUS_PT, bd.is_some(), state.light_aim.get())};
+        view().relative().w_full().rounded(px(CARD_RADIUS_PT)).border_curve(BorderCurve::Continuous).overflow_hidden()
+            .bg(move || if state.backdrop.get().is_some() { Color(0x0000_0000) } else { gink().fallback_bg })
             .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true)))
             .on_mouse_move(on_move)
+            .on_press_down(move || trigger_energy(&e_press))
             .child(image(move || state.backdrop.get().map(|c| c.image).unwrap_or_else(|| ImageSrc::rgba(1, 1, vec![0, 0, 0, 0])))
                 .w(move || px(state.backdrop.get().map(|c| c.logical_width).unwrap_or(460.0)))
-                .h(move || px(state.backdrop.get().map(|c| c.logical_height).unwrap_or(220.0)))
+                .h(move || px(state.backdrop.get().map(|c| c.logical_height).unwrap_or(364.0)))
                 .absolute().top(px(0.0)).left(px(0.0)).pointer_events(PointerEvents::None))
             .child(shader().source(s)
                 .uniform("params", move || u().params).uniform("tone", move || u().tone)
@@ -2262,16 +2392,16 @@ pub(crate) fn render_direct_input_card(
                 .absolute().inset(px(0.0)).pointer_events(PointerEvents::None))
             .child(content).into_element()
     } else {
-        content.rounded(px(16.0)).border_curve(BorderCurve::Continuous)
-            .bg(move || if dark() { Color(0x1E1E_22F2) } else { Color(0xFAFA_FBF4) })
-            .border_1().border_color(move || if dark() { Color(0xFFFF_FF1A) } else { Color(0x1818_1B14) })
+        content.rounded(px(CARD_RADIUS_PT)).border_curve(BorderCurve::Continuous)
+            .bg(move || gink().fallback_bg)
+            .border_1().border_color(move || gink().fallback_border)
             .shadow(card_shadows(false)).dark(|s| s.shadow(card_shadows(true))).into_element()};
     view().flex_1().p(px(POPUP_SHADOW_INSET as f32)).bind_motion(&m).child(card)}
 fn hotkey_row(label: &'static str, d: DraftState, field: HotkeyField) -> impl IntoElement {
     let val = d.field_sig(field);
     let rec = d.recording_hotkey;
     let is_rec = move || rec.get() == Some(field);
-    view().h(px(34.0))
+    view().h(px(32.0))
         .flex_row().items_center().justify_between()
         .child(ui_t(label, 13.0, 450, move || current_theme().ink))
         .child(
@@ -2284,9 +2414,9 @@ fn hotkey_row(label: &'static str, d: DraftState, field: HotkeyField) -> impl In
                         rec.set(None);}})
                 .child(
             button().accessibility_label(label)
-                .h(px(26.0))
+                .h(px(28.0))
                 .px(px(6.0))
-                .rounded(px(7.0))
+                .rounded(px(CONTROL_RADIUS_PT + 2.0))
                 .bg(move || if is_rec() { current_theme().accent_soft } else { Color(0x0000_0000) })
                 .on_press(move || rec.set(if is_rec() { None } else { Some(field) }))
                 .child(when(
@@ -2296,11 +2426,12 @@ fn hotkey_row(label: &'static str, d: DraftState, field: HotkeyField) -> impl In
                     move || !is_rec(),
                     move || {
                         let s = val.get();
-                        view().flex_row().gap(px(4.0)).children(s.split('+').map(|part| {
-                            view().h(px(22.0))
-                                .min_w(px(22.0))
+                        view().flex_row().gap(px(sp(1.0))).children(s.split('+').map(|part| {
+                            view().h(px(24.0))
+                                .min_w(px(24.0))
                                 .px(px(6.0))
-                                .rounded(px(5.0))
+                                .rounded(px(CONTROL_RADIUS_PT))
+                                .border_curve(BorderCurve::Continuous)
                                 .bg(move || current_theme().well)
                                 .border_1()
                                 .border_color(move || current_theme().card_border)
@@ -2316,49 +2447,46 @@ fn key_event_to_hotkey(ev: &KeyEvent) -> Option<Result<String, String>> {
     if ev.modifiers.cmd { parts.push("Win"); }
     parts.push(k);
     Some(normalize_hotkey(&parts.join("+")))}
-fn pos_pill(tag: &str, dark: Signal<bool>) -> View {
-    view().h(px(18.0))
-        .px(px(6.0))
-        .rounded(px(5.0))
-        .bg(move || if dark.get() { Color(0xFFFF_FF14) } else { Color(0x1818_1B14) })
-        .items_center().justify_center().flex_shrink(0.0)
-        .child(ui_t(tag.to_string(), 10.5, 580, move || if dark.get() { Color(0xEFEF_F1CC) } else { Color(0x1818_1BCC) }))}
+fn pos_tag(tag: &str, dark: impl Fn() -> bool + 'static) -> View {
+    view().w(px(30.0)).flex_shrink(0.0).pt(px(2.0))
+        .child(ui_t(tag.to_string(), 11.0, 600, move || GlassInk::for_mode(dark()).muted).font_family(MONO_FONT))}
 fn popup_icon_btn(label: &'static str, icon_src: impl Fn() -> ImageSrc + 'static, on_click: impl Fn() + 'static) -> impl IntoElement {
+    let r = concentric(14.0, 2.0);
     button().accessibility_label(label)
-        .w(px(24.0))
-        .h(px(24.0))
-        .rounded(px(6.0))
+        .w(px(r * 2.0))
+        .h(px(r * 2.0))
+        .rounded(px(r))
         .items_center().justify_center()
         .transition().ease_spring(spring_snappy())
-        .hover(|s| s.bg(move || current_theme().btn_hover).scale(1.08))
-        .active(|s| s.scale(0.86))
+        .hover(|s| s.bg(move || current_theme().btn_hover).scale(motion_scale(SCALE_ICON)))
+        .active(|s| s.scale(motion_scale(-SCALE_ICON)))
         .on_press(move || on_click())
-        .child(svg(icon_src).size(px(13.5)))}
+        .child(svg(icon_src).size(px(14.0)))}
 fn pill_btn(label: impl IntoReactive<SharedString> + 'static, primary: bool, on_click: impl Fn() + 'static) -> impl IntoElement {
     button().accessibility_label("Action")
-        .h(px(30.0))
+        .h(px(32.0))
         .px(px(15.0))
-        .rounded(px(15.0))
+        .rounded(px(16.0))
         .items_center().justify_center()
         .bg(move || if primary { current_theme().cta_bg } else { current_theme().btn })
         .transition().ease_spring(spring_snappy())
-        .hover(|s| s.bg(move || if primary { current_theme().cta_hover } else { current_theme().btn_hover }))
-        .active(|s| s.scale(0.95))
+        .hover(|s| s.bg(move || if primary { current_theme().cta_hover } else { current_theme().btn_hover }).scale(motion_scale(SCALE_BTN)))
+        .active(|s| s.scale(motion_scale(-SCALE_BTN)))
         .on_press(move || on_click())
         .child(ui_t(label, 12.5, 580, move || if primary { current_theme().cta_ink } else { current_theme().ink }))}
 fn tonal_btn(label: &'static str, icon_src: impl Fn() -> ImageSrc + 'static, on_click: impl Fn() + 'static) -> impl IntoElement {
     button().accessibility_label(label)
-        .h(px(30.0))
-        .px(px(12.0))
-        .rounded(px(8.0))
+        .h(px(32.0))
+        .px(px(sp(3.0)))
+        .rounded(px(CONTROL_RADIUS_PT))
         .flex_row().items_center()
         .gap(px(6.0))
         .bg(move || current_theme().btn)
         .transition().ease_spring(spring_snappy())
-        .hover(|s| s.bg(move || current_theme().btn_hover))
-        .active(|s| s.scale(0.95))
+        .hover(|s| s.bg(move || current_theme().btn_hover).scale(motion_scale(SCALE_BTN)))
+        .active(|s| s.scale(motion_scale(-SCALE_BTN)))
         .on_press(move || on_click())
-        .child(svg(icon_src).size(px(13.0)))
+        .child(svg(icon_src).size(px(13.5)))
         .child(ui_t(label, 12.5, 500, move || current_theme().ink))}
 fn nav_item(
     tab: Signal<SettingsTab>, target: SettingsTab, label: &'static str, icon_src: impl Fn() -> ImageSrc + 'static, badge: Option<Signal<Vec<VocabEntry>>>,
@@ -2366,17 +2494,17 @@ fn nav_item(
     let active = move || tab.get() == target;
     button().accessibility_label(label).w_full()
         .h(px(32.0))
-        .px(px(9.0))
-        .rounded(px(8.0))
+        .px(px(10.0))
+        .rounded(px(CONTROL_RADIUS_PT))
         .flex_row().items_center().justify_between()
         .bg(move || if active() { current_theme().surface_selected } else { Color(0x0000_0000) })
         .transition().ease_spring(spring_snappy())
-        .hover(|s| s.bg(move || if active() { current_theme().surface_selected } else { current_theme().btn }).translate_x(px(2.0)))
-        .active(|s| s.scale(0.98))
+        .hover(|s| s.bg(move || if active() { current_theme().surface_selected } else { current_theme().btn }))
+        .active(|s| s.scale(motion_scale(-SCALE_BTN)))
         .on_press(move || tab.set(target))
         .child(
             view().flex_row().items_center()
-                .gap(px(8.0))
+                .gap(px(sp(2.0)))
                 .child(svg(icon_src).size(px(14.5)))
                 .child(ui_t(label, 13.0, 500, move || if active() { current_theme().ink } else { current_theme().ink_secondary })),)
         .child(when(
@@ -2387,6 +2515,7 @@ fn nav_item(
                     .min_w(px(18.0))
                     .px(px(5.0))
                     .rounded(px(9.0))
+                    .border_curve(BorderCurve::Continuous)
                     .bg(move || current_theme().btn)
                     .items_center().justify_center()
                     .child(ui_t(n.to_string(), 10.5, 580, move || current_theme().ink_muted).font_feature_settings("'tnum'"))},))}
@@ -2395,20 +2524,21 @@ fn seg_btn(mode: Signal<OnboardingMode>, target: OnboardingMode, label: &'static
     button().accessibility_label(label)
         .flex_1()
         .h_full()
-        .rounded(px(8.0))
+        .rounded(px(concentric(sp(3.0), 2.0)))
         .flex_row().items_center().justify_center()
         .gap(px(6.0))
         .bg(move || if active() { current_theme().surface_selected } else { Color(0x0000_0000) })
         .border_1()
         .border_color(move || if active() { current_theme().surface_selected_border } else { Color(0x0000_0000) })
         .transition().ease_spring(spring_snappy())
-        .active(|s| s.scale(0.96))
+        .hover(|s| s.scale(motion_scale(SCALE_BTN)))
+        .active(|s| s.scale(motion_scale(-SCALE_BTN)))
         .on_press(move || { mode.set(target); on_pick(); })
         .child(when(move || dot && active(), move || view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(move || current_theme().ok)))
         .child(ui_t(label, 12.5, 580, move || if active() { current_theme().ink } else { current_theme().ink_muted }))}
 fn switch_row(label: &'static str, sig: Signal<bool>, on_toggle: impl Fn(bool) + 'static) -> impl IntoElement {
     let on = move || sig.get();
-    view().h(px(34.0))
+    view().h(px(32.0))
         .flex_row().items_center().justify_between()
         .child(ui_t(label, 13.0, 450, move || current_theme().ink))
         .child(
@@ -2417,7 +2547,7 @@ fn switch_row(label: &'static str, sig: Signal<bool>, on_toggle: impl Fn(bool) +
                 .h(px(21.0))
                 .p(px(2.0))
                 .rounded(px(11.0))
-                .bg(move || if on() { current_theme().ok } else { current_theme().btn_hover })
+                .bg(move || if on() { current_theme().cta_bg } else { current_theme().btn_hover })
                 .transition_colors().duration(180.0)
                 .items_center().justify_start()
                 .on_press(move || { let next = !sig.get_untracked(); sig.set(next); on_toggle(next); })
@@ -2438,7 +2568,7 @@ fn well_single_input(label: &'static str, placeholder: impl IntoReactive<String>
     input().value(sig).placeholder(placeholder).multiline(false).label(label)
         .h(px(32.0))
         .px(px(11.0))
-        .rounded(px(8.0))
+        .rounded(px(CONTROL_RADIUS_PT))
         .border_curve(BorderCurve::Continuous)
         .bg(move || current_theme().well)
         .hover(|s| s.bg(move || current_theme().well_hover))
@@ -2451,8 +2581,8 @@ fn well_multiline_input(label: &'static str, placeholder: &'static str, sig: Sig
     input().value(sig).placeholder(placeholder).multiline(true).label(label)
         .min_h(px(64.0))
         .px(px(11.0))
-        .py(px(8.0))
-        .rounded(px(8.0))
+        .py(px(sp(2.0)))
+        .rounded(px(CONTROL_RADIUS_PT))
         .border_curve(BorderCurve::Continuous)
         .bg(move || current_theme().well)
         .focus(|s| s.bg(move || current_theme().well_focus).outline(px(2.0)).outline_color(move || current_theme().accent))
