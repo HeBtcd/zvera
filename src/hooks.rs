@@ -4,13 +4,24 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
-use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage,
-    UnhookWindowsHookEx, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
+    CallNextHookEx, DispatchMessageW, GetClassNameW, GetForegroundWindow, GetMessageW,
+    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, GWL_STYLE, KBDLLHOOKSTRUCT, MSG,
+    MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WS_CAPTION, WS_THICKFRAME,
 };
+
+#[link(name = "shell32")]
+extern "system" {
+    fn SHQueryUserNotificationState(pquns: *mut i32) -> i32;
+}
 
 #[derive(Debug, Clone, Copy)]
 pub enum HookEvent {
@@ -18,6 +29,7 @@ pub enum HookEvent {
     BubbleOutsideClick,
     DragSelect(POINT),
     Escape,
+    FullscreenChanged(bool),
 }
 
 #[derive(Default)]
@@ -82,6 +94,7 @@ thread_local! {
 }
 
 pub fn start_hooks(shared: Arc<HookShared>, tx: UnboundedSender<HookEvent>) {
+    let tx_fs = tx.clone();
     if HOOK_CTX.set(HookContext { shared, tx }).is_err() {
         return;
     }
@@ -96,6 +109,89 @@ pub fn start_hooks(shared: Arc<HookShared>, tx: UnboundedSender<HookEvent>) {
         if let Ok(h) = mouse { let _ = UnhookWindowsHookEx(h); }
         if let Ok(h) = kbd { let _ = UnhookWindowsHookEx(h); }
     });
+    thread::spawn(move || {
+        let mut prev = false;
+        loop {
+            let active = is_fullscreen_app_active();
+            if active != prev {
+                prev = active;
+                if tx_fs.send(HookEvent::FullscreenChanged(active)).is_err() {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(1000));
+        }
+    });
+}
+
+fn is_quns_fullscreen(quns: i32) -> bool {
+    matches!(quns, 2 | 3 | 4)
+}
+
+fn is_borderless_fullscreen_window(wr: RECT, mon: RECT, style: u32, class_name: &str) -> bool {
+    if matches!(
+        class_name,
+        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow"
+    ) {
+        return false;
+    }
+    if mon.right <= mon.left || mon.bottom <= mon.top {
+        return false;
+    }
+    let covers_monitor = wr.left <= mon.left
+        && wr.top <= mon.top
+        && wr.right >= mon.right
+        && wr.bottom >= mon.bottom;
+    let borderless = (style & WS_CAPTION.0) != WS_CAPTION.0 && (style & WS_THICKFRAME.0) == 0;
+    covers_monitor && borderless
+}
+
+pub fn is_self_foreground() -> bool {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        pid == GetCurrentProcessId()
+    }
+}
+
+pub fn is_fullscreen_app_active() -> bool {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return false;
+        }
+        if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+            return false;
+        }
+        if is_self_foreground() {
+            return false;
+        }
+        let mut quns = 0i32;
+        if SHQueryUserNotificationState(&mut quns) == 0 && is_quns_fullscreen(quns) {
+            return true;
+        }
+        let mut wr = RECT::default();
+        if GetWindowRect(hwnd, &mut wr).is_err() {
+            return false;
+        }
+        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            return false;
+        }
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let mut buf = [0u16; 128];
+        let len = GetClassNameW(hwnd, &mut buf) as usize;
+        let class_name = String::from_utf16_lossy(&buf[..len]);
+        is_borderless_fullscreen_window(wr, mi.rcMonitor, style, &class_name)
+    }
 }
 
 unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -164,5 +260,35 @@ mod tests {
         assert!(!s.contains_bubble_point(POINT { x: 99, y: 220 }));
         s.set_bubble_open(false);
         assert!(!s.bubble_open.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn maps_quns_states() {
+        for q in [2, 3, 4] {
+            assert!(is_quns_fullscreen(q));
+        }
+        for q in [1, 5, 6, 7] {
+            assert!(!is_quns_fullscreen(q));
+        }
+    }
+
+    #[test]
+    fn detects_borderless_fullscreen_windows() {
+        let mon = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let popup = 0x8000_0000u32;
+        assert!(is_borderless_fullscreen_window(mon, mon, popup, "UnityWndClass"));
+
+        let max_style = WS_CAPTION.0 | WS_THICKFRAME.0;
+        let work = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
+        let overflow = RECT { left: -8, top: -8, right: 1928, bottom: 1088 };
+        assert!(!is_borderless_fullscreen_window(work, mon, max_style, "Chrome_WidgetWin_1"));
+        assert!(!is_borderless_fullscreen_window(overflow, mon, max_style, "Chrome_WidgetWin_1"));
+
+        for shell in ["Progman", "WorkerW", "Shell_TrayWnd"] {
+            assert!(!is_borderless_fullscreen_window(mon, mon, popup, shell));
+        }
+
+        let small = RECT { left: 100, top: 100, right: 500, bottom: 400 };
+        assert!(!is_borderless_fullscreen_window(small, mon, popup, "UnityWndClass"));
     }
 }

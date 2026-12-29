@@ -486,6 +486,7 @@ pub(crate) struct DraftState {
     pub rewrite_hotkey: Signal<String>,
     pub drag_select: Signal<bool>,
     pub drag_bubble: Signal<bool>,
+    pub pause_in_fullscreen: Signal<bool>,
     pub proxy: Signal<String>,
     pub max_width: Signal<String>,
     pub max_height: Signal<String>,
@@ -511,6 +512,7 @@ impl DraftState {
         Self {
             hotkey: signal(cfg.hotkey.clone()), input_hotkey: signal(cfg.input_hotkey.clone()), ocr_hotkey: signal(cfg.ocr_hotkey.clone()), live_ocr_hotkey: signal(cfg.live_ocr_hotkey.clone()),
             deep_hotkey: signal(cfg.deep_hotkey.clone()), rewrite_hotkey: signal(cfg.rewrite_hotkey.clone()), drag_select: signal(cfg.drag_select), drag_bubble: signal(cfg.drag_bubble),
+            pause_in_fullscreen: signal(cfg.pause_in_fullscreen),
             proxy: signal(cfg.proxy.clone()), max_width: signal(cfg.max_width.to_string()), max_height: signal(cfg.max_height.to_string()), provider: signal(cfg.provider),
             endpoint: signal(cfg.openai.endpoint.clone()), api_key: signal(cfg.openai.api_key.clone()), show_key: signal(false), model: signal(cfg.openai.model.clone()),
             system_prompt: signal(cfg.openai.system_prompt.clone()), temperature: signal(cfg.openai.temperature.to_string()),
@@ -527,6 +529,7 @@ impl DraftState {
         self.rewrite_hotkey.set(cfg.rewrite_hotkey.clone());
         self.drag_select.set(cfg.drag_select);
         self.drag_bubble.set(cfg.drag_bubble);
+        self.pause_in_fullscreen.set(cfg.pause_in_fullscreen);
         self.proxy.set(cfg.proxy.clone());
         self.max_width.set(cfg.max_width.to_string());
         self.max_height.set(cfg.max_height.to_string());
@@ -555,6 +558,7 @@ impl DraftState {
         cfg.rewrite_hotkey = self.rewrite_hotkey.get_untracked().trim().to_string();
         cfg.drag_select = self.drag_select.get_untracked();
         cfg.drag_bubble = self.drag_bubble.get_untracked();
+        cfg.pause_in_fullscreen = self.pause_in_fullscreen.get_untracked();
         cfg.proxy = self.proxy.get_untracked().trim().to_string();
         cfg.max_width = self.max_width.get_untracked().trim().parse::<i32>().map_err(|_| "Width must be integer".to_string())?;
         cfg.max_height = self.max_height.get_untracked().trim().parse::<i32>().map_err(|_| "Height must be integer".to_string())?;
@@ -613,7 +617,7 @@ enum UiEvent {
 struct AppCtx {
     cfg_path: std::path::PathBuf, vocab_path: std::path::PathBuf, live_cfg: Signal<Config>, draft: DraftState, popup: PopupState, bubble: BubbleState, rewrite: RewritePillState, ocr: OcrOverlayState,
     direct: DirectInputState, live_ocr: LiveOcrState, settings_open: Signal<bool>, settings_tab: Signal<SettingsTab>, onboarding_active: Signal<bool>, onboarding_mode: Signal<OnboardingMode>,
-    onboarding_copied: Signal<bool>, hotkey_status: Signal<String>, hotkey_err: Signal<bool>, launch_login: Signal<bool>, test_busy: Signal<bool>, saved_flash: Signal<bool>,
+    onboarding_copied: Signal<bool>, hotkey_status: Signal<String>, hotkey_err: Signal<bool>, manual_paused: Signal<bool>, fullscreen_active: Signal<bool>, effective_paused: Signal<bool>, launch_login: Signal<bool>, test_busy: Signal<bool>, saved_flash: Signal<bool>,
     footer_status: Signal<String>, footer_is_err: Signal<bool>, ollama_models: Signal<Vec<String>>, ollama_status: Signal<String>, local_state: Signal<LocalLlmState>, local_busy: Signal<bool>,
     local_status: Signal<String>, vocab_entries: Signal<Vec<VocabEntry>>, vocab_query: Signal<String>, vocab_status: Signal<String>, vocab_export_flash: Signal<bool>, active_gen: Arc<AtomicU64>,
     direct_gen: Arc<AtomicU64>, live_gen: Arc<AtomicU64>, extract_gen: Arc<AtomicU64>, test_gen: Arc<AtomicU64>, saved_gen: Arc<AtomicU64>, export_gen: Arc<AtomicU64>, copy_gen: Arc<AtomicU64>,
@@ -632,6 +636,34 @@ impl AppCtx {
             self.settings_open.set(true);}
         if let Some(w) = self.settings_win.borrow().as_ref() {
             w.focus();}}
+    fn is_paused(&self) -> bool {
+        compute_effective_paused(
+            self.manual_paused.get_untracked(),
+            self.fullscreen_active.get_untracked(),
+            self.live_cfg.get_untracked().pause_in_fullscreen,
+        )
+    }
+    fn sync_pause_state(&self) -> bool {
+        let cfg = self.live_cfg.get_untracked();
+        let next_paused = self.is_paused();
+        let prev_paused = self.effective_paused.get_untracked();
+        self.effective_paused.set(next_paused);
+        self.hook_shared.drag_enabled.store(!next_paused && (cfg.drag_select || cfg.drag_bubble), Ordering::Release);
+        if next_paused != prev_paused {
+            if next_paused {
+                desktop::unregister_all_global_shortcuts();
+                self.hide_popup();
+                self.hide_bubble();
+                self.hotkey_err.set(false);
+                self.hotkey_status.set("Paused".to_string());
+            } else {
+                let _ = self.tx.send(UiEvent::RegisterHotkeys);
+            }
+            true
+        } else {
+            false
+        }
+    }
     fn save_draft(&self, finish_onboarding: bool) {
         match self.draft.to_config(&self.live_cfg.get_untracked()) {
             Ok(mut next) => {
@@ -641,9 +673,11 @@ impl AppCtx {
                     self.footer_status.set(single_line(&e));
                     self.footer_is_err.set(true);
                     return;}
-                self.hook_shared.drag_enabled.store(next.drag_select || next.drag_bubble, Ordering::Release);
                 self.live_cfg.set(next);
-                let _ = self.tx.send(UiEvent::RegisterHotkeys);
+                let changed = self.sync_pause_state();
+                if !changed && !self.is_paused() {
+                    let _ = self.tx.send(UiEvent::RegisterHotkeys);
+                }
                 self.footer_status.set(String::new());
                 self.footer_is_err.set(false);
                 let g = self.saved_gen.fetch_add(1, Ordering::AcqRel) + 1;
@@ -792,7 +826,7 @@ pub fn App() -> impl IntoElement {
         live_cfg: signal(initial_cfg.clone()), draft: DraftState::from_config(&initial_cfg), popup: PopupState::new(), bubble: BubbleState::new(), rewrite: RewritePillState::new(),
         ocr: OcrOverlayState::new(), direct: DirectInputState::new(), live_ocr: LiveOcrState::new(), settings_open: signal(false), settings_tab: signal(SettingsTab::General),
         onboarding_active: signal(false), onboarding_mode: signal(OnboardingMode::Local), onboarding_copied: signal(false), hotkey_status: signal(initial_cfg.hotkey.clone()),
-        hotkey_err: signal(false), launch_login: signal(false), test_busy: signal(false), saved_flash: signal(false), footer_status: signal(String::new()), footer_is_err: signal(false),
+        hotkey_err: signal(false), manual_paused: signal(false), fullscreen_active: signal(false), effective_paused: signal(false), launch_login: signal(false), test_busy: signal(false), saved_flash: signal(false), footer_status: signal(String::new()), footer_is_err: signal(false),
         ollama_models: signal(Vec::new()), ollama_status: signal(String::new()), local_state: signal(LocalLlmState::NotInstalled), local_busy: signal(false), local_status: signal(String::new()),
         vocab_entries: signal(initial_vocab), vocab_query: signal(String::new()), vocab_status: signal(String::new()), vocab_export_flash: signal(false), active_gen: Arc::new(AtomicU64::new(0)),
         direct_gen: Arc::new(AtomicU64::new(0)), live_gen: Arc::new(AtomicU64::new(0)), extract_gen: Arc::new(AtomicU64::new(0)), test_gen: Arc::new(AtomicU64::new(0)),
@@ -818,11 +852,22 @@ pub fn App() -> impl IntoElement {
     {
         let c = ctx.clone();
         effect(move || {
-            let drag_on = c.live_cfg.get().drag_select;
-            let (c1, c2, c3, c4, c5, c6, c7) = (c.clone(), c.clone(), c.clone(), c.clone(), c.clone(), c.clone(), c.clone());
+            let cfg = c.live_cfg.get();
+            let drag_on = cfg.drag_select;
+            let pause_in_fs = cfg.pause_in_fullscreen;
+            let manual_paused = c.manual_paused.get();
+            let fs_active = c.fullscreen_active.get();
+            let tooltip = if manual_paused {
+                "zvera (Paused)"
+            } else if pause_in_fs && fs_active {
+                "zvera (Paused in fullscreen)"
+            } else {
+                "zvera"
+            };
+            let (c1, c2, c3, c4, c5, c6, c7, c8, c9) = (c.clone(), c.clone(), c.clone(), c.clone(), c.clone(), c.clone(), c.clone(), c.clone(), c.clone());
             let tray = desktop::tray()
                 .icon(tray_icon.clone())
-                .tooltip("zvera")
+                .tooltip(tooltip)
                 .on_click(move |_| c1.open_settings(None))
                 .menu([
                     MenuItem::new("Settings").on_select(move || c2.open_settings(None)),
@@ -835,10 +880,21 @@ pub fn App() -> impl IntoElement {
                     MenuItem::new("Auto-translate").checked(drag_on).on_select(move || {
                         let mut next = c7.live_cfg.get_untracked();
                         next.drag_select = !next.drag_select;
-                        c7.hook_shared.drag_enabled.store(next.drag_select || next.drag_bubble, Ordering::Release);
+                        c7.hook_shared.drag_enabled.store(!c7.is_paused() && (next.drag_select || next.drag_bubble), Ordering::Release);
                         c7.draft.drag_select.set(next.drag_select);
                         let _ = save_config(&c7.cfg_path, &next);
                         c7.live_cfg.set(next);}),
+                    MenuItem::new("Pause").checked(manual_paused).on_select(move || {
+                        let next = !c8.manual_paused.get_untracked();
+                        c8.manual_paused.set(next);
+                        c8.sync_pause_state();}),
+                    MenuItem::new("Pause in fullscreen").checked(pause_in_fs).on_select(move || {
+                        let mut next = c9.live_cfg.get_untracked();
+                        next.pause_in_fullscreen = !next.pause_in_fullscreen;
+                        c9.draft.pause_in_fullscreen.set(next.pause_in_fullscreen);
+                        let _ = save_config(&c9.cfg_path, &next);
+                        c9.live_cfg.set(next);
+                        c9.sync_pause_state();}),
                     MenuItem::separator(),
                     MenuItem::new("Quit").on_select(desktop::quit),]);
             desktop::set_tray(Some(tray));});}
@@ -853,6 +909,11 @@ pub fn App() -> impl IntoElement {
                     UiEvent::RegisterHotkeys => {
                         let _ = c.reg_gen.fetch_add(1, Ordering::AcqRel);
                         desktop::unregister_all_global_shortcuts();
+                        if c.is_paused() {
+                            c.hotkey_err.set(false);
+                            c.hotkey_status.set("Paused".to_string());
+                            continue;
+                        }
                         let cfg = c.live_cfg.get_untracked();
                         let mut ok_count = 0usize;
                         let mut bad = None;
@@ -1133,7 +1194,12 @@ pub fn App() -> impl IntoElement {
                     UiEvent::Hook(h) => match h {
                         HookEvent::OutsideClick | HookEvent::Escape => c.hide_popup(),
                         HookEvent::BubbleOutsideClick => c.hide_bubble(),
+                        HookEvent::FullscreenChanged(active) => {
+                            c.fullscreen_active.set(active);
+                            c.sync_pause_state();
+                        }
                         HookEvent::DragSelect(pt) => {
+                            if c.is_paused() { continue; }
                             let cfg = c.live_cfg.get_untracked();
                             if cfg.drag_select {
                                 let _ = c.tx.send(UiEvent::TriggerSelection { deep: false, allow_clip: true, from_drag: true });
@@ -1268,7 +1334,7 @@ fn build_settings_window(ctx: &AppCtx) -> impl IntoElement {
                         (c.clone(), c.clone(), c.clone(), c.clone(), c.clone(), c.clone(), c.clone(), c.clone());
                     let c_cfg = c.clone();
                     render_settings_body(SettingsViewBindings {
-                        draft: c.draft.clone(), tab: c.settings_tab, hotkey_status: c.hotkey_status, hotkey_err: c.hotkey_err, launch_login: c.launch_login, test_busy: c.test_busy,
+                        draft: c.draft.clone(), tab: c.settings_tab, hotkey_status: c.hotkey_status, hotkey_err: c.hotkey_err, paused: c.effective_paused, launch_login: c.launch_login, test_busy: c.test_busy,
                         saved_flash: c.saved_flash, footer_status: c.footer_status, footer_is_err: c.footer_is_err, ollama_models: c.ollama_models, ollama_status: c.ollama_status,
                         local_state: c.local_state, local_busy: c.local_busy, local_status: c.local_status, vocab_entries: c.vocab_entries, vocab_query: c.vocab_query, vocab_status: c.vocab_status,
                         vocab_export_flash: c.vocab_export_flash,
@@ -1682,6 +1748,7 @@ pub(crate) struct SettingsViewBindings {
     pub tab: Signal<SettingsTab>,
     pub hotkey_status: Signal<String>,
     pub hotkey_err: Signal<bool>,
+    pub paused: Signal<bool>,
     pub launch_login: Signal<bool>,
     pub test_busy: Signal<bool>,
     pub saved_flash: Signal<bool>,
@@ -1767,7 +1834,10 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
         .child(view().flex_1())
         .child(when(
             move || b.hotkey_err.get(),
-            move || ui_t(move || b.hotkey_status.get(), 11.0, 500, move || current_theme().err).px(px(6.0)),));
+            move || ui_t(move || b.hotkey_status.get(), 11.0, 500, move || current_theme().err).px(px(6.0)),))
+        .child(when(
+            move || !b.hotkey_err.get() && b.paused.get(),
+            move || ui_t("Paused", 11.0, 500, move || current_theme().warn).px(px(6.0)),));
     let header_title = move || match tab.get() {
         SettingsTab::General => "General",
         SettingsTab::Engine => "Engine",
@@ -1850,6 +1920,9 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                             .child(kv_row("Proxy", well_single_input("Proxy", "http://127.0.0.1:7890", d.proxy, submit_cb(&osv))))
                             .child(kv_row("Max W", well_single_input("Max width", "420", d.max_width, submit_cb(&osv))))
                             .child(kv_row("Max H", well_single_input("Max height", "380", d.max_height, submit_cb(&osv))))
+                            .child(switch_row("Pause in fullscreen", d.pause_in_fullscreen, {
+                                let sig = d.pause_in_fullscreen;
+                                move |v| sig.set(v)}))
                             .child(
                                 view().flex_row().pt(px(sp(2.0))).child(
                                     tonal_btn("config.toml", move || icon_external(current_theme().ink_hex), move || oc()),),)})),)
@@ -2409,34 +2482,59 @@ fn hotkey_row(label: &'static str, d: DraftState, field: HotkeyField) -> impl In
                 .on_key_down(move |ev: &KeyEvent| {
                     if !is_rec() { return; }
                     if ev.key == "Escape" { rec.set(None); return; }
+                    if matches!(ev.key.as_str(), "Backspace" | "Delete")
+                        && !(ev.modifiers.ctrl || ev.modifiers.alt || ev.modifiers.shift || ev.modifiers.cmd)
+                    {
+                        val.set(String::new());
+                        rec.set(None);
+                        return;
+                    }
                     if let Some(Ok(hk)) = key_event_to_hotkey(ev) {
                         val.set(hk);
                         rec.set(None);}})
                 .child(
-            button().accessibility_label(label)
-                .h(px(28.0))
-                .px(px(6.0))
-                .rounded(px(CONTROL_RADIUS_PT + 2.0))
-                .bg(move || if is_rec() { current_theme().accent_soft } else { Color(0x0000_0000) })
-                .on_press(move || rec.set(if is_rec() { None } else { Some(field) }))
-                .child(when(
-                    is_rec,
-                    move || ui_t("Press keys...", 11.5, 500, move || current_theme().accent).px(px(6.0)),))
-                .child(when(
-                    move || !is_rec(),
-                    move || {
-                        let s = val.get();
-                        view().flex_row().gap(px(sp(1.0))).children(s.split('+').map(|part| {
-                            view().h(px(24.0))
-                                .min_w(px(24.0))
+                    view().flex_row().items_center().gap(px(4.0))
+                        .child(
+                            button().accessibility_label(label)
+                                .h(px(28.0))
                                 .px(px(6.0))
-                                .rounded(px(CONTROL_RADIUS_PT))
-                                .border_curve(BorderCurve::Continuous)
-                                .bg(move || current_theme().well)
-                                .border_1()
-                                .border_color(move || current_theme().card_border)
-                                .items_center().justify_center()
-                                .child(ui_t(part.to_string(), 11.0, 500, move || current_theme().ink_secondary).font_feature_settings("'tnum'"))}))},))),)}
+                                .rounded(px(CONTROL_RADIUS_PT + 2.0))
+                                .bg(move || if is_rec() { current_theme().accent_soft } else { Color(0x0000_0000) })
+                                .transition().ease_spring(spring_snappy())
+                                .hover(|s| s.bg(move || if is_rec() { current_theme().accent_soft } else { current_theme().btn }))
+                                .on_press(move || rec.set(if is_rec() { None } else { Some(field) }))
+                                .child(when(
+                                    is_rec,
+                                    move || ui_t("Press shortcut", 11.5, 500, move || current_theme().accent).px(px(6.0)),))
+                                .child(when(
+                                    move || !is_rec(),
+                                    move || {
+                                        let s = val.get();
+                                        if s.trim().is_empty() {
+                                            ui_t("Off", 11.5, 500, move || current_theme().ink_muted).px(px(6.0)).into_element()
+                                        } else {
+                                            view().flex_row().gap(px(sp(1.0))).children(s.split('+').map(|part| {
+                                                view().h(px(24.0))
+                                                    .min_w(px(24.0))
+                                                    .px(px(6.0))
+                                                    .rounded(px(CONTROL_RADIUS_PT))
+                                                    .border_curve(BorderCurve::Continuous)
+                                                    .bg(move || current_theme().well)
+                                                    .border_1()
+                                                    .border_color(move || current_theme().card_border)
+                                                    .items_center().justify_center()
+                                                    .child(ui_t(part.to_string(), 11.0, 500, move || current_theme().ink_secondary).font_feature_settings("'tnum'"))})).into_element()
+                                        }},)))
+                        .child(when(
+                            move || !is_rec() && !val.get().trim().is_empty(),
+                            move || {
+                                button().accessibility_label("Clear hotkey")
+                                    .w(px(22.0)).h(px(22.0)).rounded(px(11.0))
+                                    .items_center().justify_center()
+                                    .transition().ease_spring(spring_snappy())
+                                    .hover(|s| s.bg(move || current_theme().btn))
+                                    .on_press(move || val.set(String::new()))
+                                    .child(svg(move || icon_close(current_theme().ink_muted_hex)).size(px(11.0)))},)),))}
 fn key_event_to_hotkey(ev: &KeyEvent) -> Option<Result<String, String>> {
     let k = ev.key.as_str();
     if matches!(k, "Shift" | "Control" | "Alt" | "Meta" | "OS") { return None; }
@@ -2618,5 +2716,26 @@ fn single_line(s: &str) -> String {
 fn submit_cb(action: &Rc<dyn Fn()>) -> impl Fn(&str) + Clone + 'static {
     let a = action.clone();
     move |_: &str| a()}
+fn compute_effective_paused(manual_paused: bool, fullscreen_active: bool, pause_in_fullscreen: bool) -> bool {
+    manual_paused || (pause_in_fullscreen && fullscreen_active)
+}
+
 fn write_clipboard_cmd(text: &str) {
     let _ = crate::extractor::write_clipboard_text(text);}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_effective_paused;
+
+    #[test]
+    fn combines_manual_and_fullscreen_pause() {
+        assert!(!compute_effective_paused(false, false, false));
+        assert!(!compute_effective_paused(false, false, true));
+        assert!(!compute_effective_paused(false, true, false));
+        assert!(compute_effective_paused(false, true, true));
+        assert!(compute_effective_paused(true, false, false));
+        assert!(compute_effective_paused(true, false, true));
+        assert!(compute_effective_paused(true, true, false));
+        assert!(compute_effective_paused(true, true, true));
+    }
+}

@@ -6,6 +6,7 @@ deep_hotkey = "Alt+Shift+Q"
 rewrite_hotkey = "Alt+E"
 drag_select = false
 drag_bubble = true
+pause_in_fullscreen = true
 proxy = ""
 max_width = 420
 max_height = 380

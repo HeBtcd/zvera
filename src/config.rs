@@ -26,6 +26,7 @@ pub struct Config {
     pub rewrite_hotkey: String,
     pub drag_select: bool,
     pub drag_bubble: bool,
+    pub pause_in_fullscreen: bool,
     pub proxy: String,
     pub max_width: i32,
     pub max_height: i32,
@@ -50,6 +51,7 @@ impl Default for Config {
             rewrite_hotkey: "Alt+E".to_string(),
             drag_select: false,
             drag_bubble: true,
+            pause_in_fullscreen: true,
             proxy: String::new(),
             max_width: 420,
             max_height: 380,
@@ -215,8 +217,7 @@ pub fn save_config(path: &Path, cfg: &Config) -> Result<(), String> {
 
 impl Config {
     pub fn validate(&self) -> Result<(), String> {
-        normalize_hotkey(&self.hotkey)?;
-        for hk in [&self.input_hotkey, &self.ocr_hotkey, &self.live_ocr_hotkey, &self.deep_hotkey, &self.rewrite_hotkey] {
+        for hk in [&self.hotkey, &self.input_hotkey, &self.ocr_hotkey, &self.live_ocr_hotkey, &self.deep_hotkey, &self.rewrite_hotkey] {
             if !hk.trim().is_empty() {
                 normalize_hotkey(hk)?;
             }
@@ -397,7 +398,23 @@ mod tests {
         assert_eq!(legacy.deep_hotkey, "Alt+Shift+Q");
         assert_eq!(legacy.rewrite_hotkey, "Alt+E");
         assert!(legacy.drag_bubble);
+        assert!(legacy.pause_in_fullscreen);
+        assert!(cfg.pause_in_fullscreen);
+        assert!(Config::default().pause_in_fullscreen);
         assert!(legacy.validate().is_ok());
+
+        let mut cleared = Config::default();
+        cleared.hotkey.clear();
+        cleared.input_hotkey.clear();
+        cleared.ocr_hotkey.clear();
+        cleared.live_ocr_hotkey.clear();
+        cleared.deep_hotkey.clear();
+        cleared.rewrite_hotkey.clear();
+        assert!(cleared.validate().is_ok());
+
+        let mut invalid = Config::default();
+        invalid.hotkey = "Q".to_string();
+        assert!(invalid.validate().is_err());
     }
 
     #[test]
