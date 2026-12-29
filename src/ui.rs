@@ -13,7 +13,7 @@ use crate::glass::{
     icon_external, icon_eye, icon_layers, icon_loader, icon_mark_themed, icon_pin, icon_refresh,
     icon_search, icon_sliders, icon_star, icon_volume, icon_wrench,
     GlassLevels, RESTING_AIM,};
-use crate::hooks::{start_hooks, HookEvent, HookShared};
+use crate::hooks::{is_self_foreground, start_hooks, HookEvent, HookShared};
 use crate::layout::{compute_popup_rect, grow_height_downward, Bounds, POPUP_SHADOW_INSET};
 use crate::local_llm::{
     detect_local_backend, probe_local_llm, start_local_llm, stop_local_llm, DetectedLocal,
@@ -21,8 +21,9 @@ use crate::local_llm::{
 use crate::motion::{AimSpring, BoundsSpring};
 use crate::ocr::{capture_and_ocr_region, capture_region_hash, recognize_bgra_owned};
 use crate::translator::{
-    classify_query, fetch_ollama_models, is_local_url, parse_dict_result, prewarm_tts,
-    run_translation_with_mode, speak_text, test_connection, TranslateEvent, TranslateMode,};
+    classify_query, fetch_ollama_models, humanize_error, is_local_url, parse_dict_result,
+    prewarm_tts, run_translation_with_mode, speak_text, test_connection, TranslateEvent,
+    TranslateMode,};
 use crate::vocab::{
     contains_word, default_vocab_path, export_anki_tsv, load_vocab, remove_vocab_entry,
     save_vocab_entry, VocabEntry,};
@@ -618,7 +619,7 @@ struct AppCtx {
     cfg_path: std::path::PathBuf, vocab_path: std::path::PathBuf, live_cfg: Signal<Config>, draft: DraftState, popup: PopupState, bubble: BubbleState, rewrite: RewritePillState, ocr: OcrOverlayState,
     direct: DirectInputState, live_ocr: LiveOcrState, settings_open: Signal<bool>, settings_tab: Signal<SettingsTab>, onboarding_active: Signal<bool>, onboarding_mode: Signal<OnboardingMode>,
     onboarding_copied: Signal<bool>, hotkey_status: Signal<String>, hotkey_err: Signal<bool>, manual_paused: Signal<bool>, fullscreen_active: Signal<bool>, effective_paused: Signal<bool>, launch_login: Signal<bool>, test_busy: Signal<bool>, saved_flash: Signal<bool>,
-    footer_status: Signal<String>, footer_is_err: Signal<bool>, ollama_models: Signal<Vec<String>>, ollama_status: Signal<String>, local_state: Signal<LocalLlmState>, local_busy: Signal<bool>,
+    footer_latency: Signal<Option<u128>>, footer_status: Signal<String>, footer_is_err: Signal<bool>, ollama_models: Signal<Vec<String>>, ollama_busy: Signal<bool>, ollama_status: Signal<String>, local_state: Signal<LocalLlmState>, local_busy: Signal<bool>,
     local_status: Signal<String>, vocab_entries: Signal<Vec<VocabEntry>>, vocab_query: Signal<String>, vocab_status: Signal<String>, vocab_export_flash: Signal<bool>, active_gen: Arc<AtomicU64>,
     direct_gen: Arc<AtomicU64>, live_gen: Arc<AtomicU64>, extract_gen: Arc<AtomicU64>, test_gen: Arc<AtomicU64>, saved_gen: Arc<AtomicU64>, export_gen: Arc<AtomicU64>, copy_gen: Arc<AtomicU64>,
     ollama_gen: Arc<AtomicU64>, reg_gen: Arc<AtomicU64>, hook_shared: Arc<HookShared>, scale_bits: Arc<AtomicU32>, work_area: Arc<std::sync::Mutex<Bounds>>,
@@ -631,6 +632,7 @@ impl AppCtx {
             self.settings_tab.set(t);}
         if !self.settings_open.get_untracked() {
             self.draft.apply_config(&self.live_cfg.get_untracked());
+            self.footer_latency.set(None);
             self.footer_status.set(String::new());
             self.footer_is_err.set(false);
             self.settings_open.set(true);}
@@ -678,6 +680,7 @@ impl AppCtx {
                 if !changed && !self.is_paused() {
                     let _ = self.tx.send(UiEvent::RegisterHotkeys);
                 }
+                self.footer_latency.set(None);
                 self.footer_status.set(String::new());
                 self.footer_is_err.set(false);
                 let g = self.saved_gen.fetch_add(1, Ordering::AcqRel) + 1;
@@ -696,12 +699,14 @@ impl AppCtx {
         let cfg = match self.draft.to_config(&self.live_cfg.get_untracked()) {
             Ok(c) => c,
             Err(e) => {
-                self.footer_status.set(single_line(&e));
+                self.footer_latency.set(None);
+                self.footer_status.set(humanize_error(&e));
                 self.footer_is_err.set(true);
                 return;}};
         let g = self.test_gen.fetch_add(1, Ordering::AcqRel) + 1;
         self.test_busy.set(true);
-        self.footer_status.set("Testing...".to_string());
+        self.footer_latency.set(None);
+        self.footer_status.set(String::new());
         self.footer_is_err.set(false);
         let tx = self.tx.clone();
         thread::spawn(move || {
@@ -709,7 +714,9 @@ impl AppCtx {
     fn scan_ollama(&self) {
         let ep = self.draft.endpoint.get_untracked();
         let g = self.ollama_gen.fetch_add(1, Ordering::AcqRel) + 1;
-        self.ollama_status.set("...".to_string());
+        self.ollama_busy.set(true);
+        self.ollama_status.set(String::new());
+        self.probe_local();
         let tx = self.tx.clone();
         thread::spawn(move || {
             let _ = tx.send(UiEvent::OllamaResult { gen: g, res: fetch_ollama_models(&ep) });});}
@@ -826,8 +833,8 @@ pub fn App() -> impl IntoElement {
         live_cfg: signal(initial_cfg.clone()), draft: DraftState::from_config(&initial_cfg), popup: PopupState::new(), bubble: BubbleState::new(), rewrite: RewritePillState::new(),
         ocr: OcrOverlayState::new(), direct: DirectInputState::new(), live_ocr: LiveOcrState::new(), settings_open: signal(false), settings_tab: signal(SettingsTab::General),
         onboarding_active: signal(false), onboarding_mode: signal(OnboardingMode::Local), onboarding_copied: signal(false), hotkey_status: signal(initial_cfg.hotkey.clone()),
-        hotkey_err: signal(false), manual_paused: signal(false), fullscreen_active: signal(false), effective_paused: signal(false), launch_login: signal(false), test_busy: signal(false), saved_flash: signal(false), footer_status: signal(String::new()), footer_is_err: signal(false),
-        ollama_models: signal(Vec::new()), ollama_status: signal(String::new()), local_state: signal(LocalLlmState::NotInstalled), local_busy: signal(false), local_status: signal(String::new()),
+        hotkey_err: signal(false), manual_paused: signal(false), fullscreen_active: signal(false), effective_paused: signal(false), launch_login: signal(false), test_busy: signal(false), saved_flash: signal(false), footer_latency: signal(None), footer_status: signal(String::new()), footer_is_err: signal(false),
+        ollama_models: signal(Vec::new()), ollama_busy: signal(false), ollama_status: signal(String::new()), local_state: signal(LocalLlmState::NotInstalled), local_busy: signal(false), local_status: signal(String::new()),
         vocab_entries: signal(initial_vocab), vocab_query: signal(String::new()), vocab_status: signal(String::new()), vocab_export_flash: signal(false), active_gen: Arc::new(AtomicU64::new(0)),
         direct_gen: Arc::new(AtomicU64::new(0)), live_gen: Arc::new(AtomicU64::new(0)), extract_gen: Arc::new(AtomicU64::new(0)), test_gen: Arc::new(AtomicU64::new(0)),
         saved_gen: Arc::new(AtomicU64::new(0)), export_gen: Arc::new(AtomicU64::new(0)), copy_gen: Arc::new(AtomicU64::new(0)), ollama_gen: Arc::new(AtomicU64::new(0)),
@@ -1199,7 +1206,7 @@ pub fn App() -> impl IntoElement {
                             c.sync_pause_state();
                         }
                         HookEvent::DragSelect(pt) => {
-                            if c.is_paused() { continue; }
+                            if c.is_paused() || is_self_foreground() { continue; }
                             let cfg = c.live_cfg.get_untracked();
                             if cfg.drag_select {
                                 let _ = c.tx.send(UiEvent::TriggerSelection { deep: false, allow_clip: true, from_drag: true });
@@ -1219,11 +1226,12 @@ pub fn App() -> impl IntoElement {
                                 c.bubble.open.set(true);}}},
                     UiEvent::OllamaResult { gen, res } => {
                         if gen != c.ollama_gen.load(Ordering::Acquire) { continue; }
+                        c.ollama_busy.set(false);
                         match res {
                             Ok(list) => {
-                                c.ollama_status.set(format!("{}", list.len()));
+                                c.ollama_status.set(if list.is_empty() { String::new() } else { format!("{} models", list.len()) });
                                 c.ollama_models.set(list);}
-                            Err(e) => c.ollama_status.set(single_line(&e)),}}
+                            Err(e) => c.ollama_status.set(humanize_error(&e)),}}
                     UiEvent::LocalProbe { state, status } => {
                         c.local_state.set(state);
                         c.local_status.set(status);
@@ -1234,10 +1242,12 @@ pub fn App() -> impl IntoElement {
                         match res {
                             Ok((ms, sample)) => {
                                 c.footer_is_err.set(false);
-                                c.footer_status.set(format!("{ms}\u{00A0}ms · {}", single_line(&sample)));}
+                                c.footer_latency.set(Some(ms));
+                                c.footer_status.set(single_line(&sample));}
                             Err(e) => {
                                 c.footer_is_err.set(true);
-                                c.footer_status.set(single_line(&e));}}}
+                                c.footer_latency.set(None);
+                                c.footer_status.set(humanize_error(&e));}}}
                     UiEvent::AutoDetect(det) => match det {
                         DetectedLocal::Ollama { endpoint, models } => {
                             c.local_state.set(LocalLlmState::Running);
@@ -1317,8 +1327,8 @@ fn build_settings_window(ctx: &AppCtx) -> impl IntoElement {
                     move || {
                         let (c_save, c_test, c_scan, c_copy, c_skip) = (c.clone(), c.clone(), c.clone(), c.clone(), c.clone());
                         render_onboarding_body(OnboardingViewBindings {
-                            draft: c.draft.clone(), mode: c.onboarding_mode, ollama_models: c.ollama_models, ollama_status: c.ollama_status, local_state: c.local_state, local_busy: c.local_busy,
-                            local_status: c.local_status, test_busy: c.test_busy, footer_status: c.footer_status, footer_is_err: c.footer_is_err, copied: c.onboarding_copied,
+                            draft: c.draft.clone(), mode: c.onboarding_mode, ollama_models: c.ollama_models, ollama_busy: c.ollama_busy, ollama_status: c.ollama_status, local_state: c.local_state, local_busy: c.local_busy,
+                            local_status: c.local_status, test_busy: c.test_busy, footer_latency: c.footer_latency, footer_status: c.footer_status, footer_is_err: c.footer_is_err, copied: c.onboarding_copied,
                             on_copy_cmd: Rc::new(move || {
                                 write_clipboard_cmd("ollama pull qwen2.5:3b");
                                 let g = c_copy.copy_gen.fetch_add(1, Ordering::AcqRel) + 1;
@@ -1335,7 +1345,7 @@ fn build_settings_window(ctx: &AppCtx) -> impl IntoElement {
                     let c_cfg = c.clone();
                     render_settings_body(SettingsViewBindings {
                         draft: c.draft.clone(), tab: c.settings_tab, hotkey_status: c.hotkey_status, hotkey_err: c.hotkey_err, paused: c.effective_paused, launch_login: c.launch_login, test_busy: c.test_busy,
-                        saved_flash: c.saved_flash, footer_status: c.footer_status, footer_is_err: c.footer_is_err, ollama_models: c.ollama_models, ollama_status: c.ollama_status,
+                        saved_flash: c.saved_flash, footer_latency: c.footer_latency, footer_status: c.footer_status, footer_is_err: c.footer_is_err, ollama_models: c.ollama_models, ollama_busy: c.ollama_busy, ollama_status: c.ollama_status,
                         local_state: c.local_state, local_busy: c.local_busy, local_status: c.local_status, vocab_entries: c.vocab_entries, vocab_query: c.vocab_query, vocab_status: c.vocab_status,
                         vocab_export_flash: c.vocab_export_flash,
                         on_toggle_login: Rc::new(move |next| {
@@ -1478,7 +1488,7 @@ fn build_live_ocr_window(ctx: &AppCtx) -> impl IntoElement {
                                 .child(ui_t("Live", 11.0, 600, move || gink().muted)),)
                         .child(popup_icon_btn("Close", move || icon_close(gink().icon), move || {
                             let _ = c_close.tx.send(UiEvent::LiveOcrStop);})),)
-                .child(ui_t(move || state.text.get(), 13.5, 480, move || gink().ink));
+                .child(ui_t(move || state.text.get(), 13.5, 480, move || gink().ink).select_text());
             let drive_aim = make_aim_driver(state.light_aim, Some(state.open));
             let on_move = move |ev: &MouseEvent| {
                 let (w, h) = state.bounds.get_untracked().map(|r| (r.width() as f32, r.height().max(92) as f32)).unwrap_or((420.0, 92.0));
@@ -1640,7 +1650,7 @@ pub(crate) fn render_rewrite_pill(fsm: Signal<RewritePillFsm>, message: Signal<S
         .w(move || if is_err() { px(REWRITE_ERR_W_PX as f32) } else { px(PILL_SIZE_PX as f32) })
         .px(move || if is_err() { px(sp(3.0)) } else { px(0.0) })
         .rounded(px(pill_r))
-        .border_curve(BorderCurve::Continuous).items_center().justify_center().flex_row()
+        .border_curve(BorderCurve::Continuous).overflow_hidden().items_center().justify_center().flex_row()
         .gap(px(6.0))
         .accessibility_live_region(|| LiveRegion::Polite)
         .child(when(
@@ -1654,7 +1664,7 @@ pub(crate) fn render_rewrite_pill(fsm: Signal<RewritePillFsm>, message: Signal<S
             },))
         .child(when(
             is_err,
-            move || ui_t(move || message.get(), 11.5, 500, move || current_theme().err),));
+            move || ui_t(move || message.get(), 11.5, 500, move || current_theme().err).flex_1().min_w(px(0.0)).truncate(),));
     if let Some(s) = card_shader() {
         let u = move || {
             let bd = backdrop.get();
@@ -1752,9 +1762,11 @@ pub(crate) struct SettingsViewBindings {
     pub launch_login: Signal<bool>,
     pub test_busy: Signal<bool>,
     pub saved_flash: Signal<bool>,
+    pub footer_latency: Signal<Option<u128>>,
     pub footer_status: Signal<String>,
     pub footer_is_err: Signal<bool>,
     pub ollama_models: Signal<Vec<String>>,
+    pub ollama_busy: Signal<bool>,
     pub ollama_status: Signal<String>,
     pub local_state: Signal<LocalLlmState>,
     pub local_busy: Signal<bool>,
@@ -1777,11 +1789,13 @@ pub(crate) struct OnboardingViewBindings {
     pub draft: DraftState,
     pub mode: Signal<OnboardingMode>,
     pub ollama_models: Signal<Vec<String>>,
+    pub ollama_busy: Signal<bool>,
     pub ollama_status: Signal<String>,
     pub local_state: Signal<LocalLlmState>,
     pub local_busy: Signal<bool>,
     pub local_status: Signal<String>,
     pub test_busy: Signal<bool>,
+    pub footer_latency: Signal<Option<u128>>,
     pub footer_status: Signal<String>,
     pub footer_is_err: Signal<bool>,
     pub copied: Signal<bool>,
@@ -1901,7 +1915,7 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                         let ost = on_start.clone();
                         let osp = on_stop.clone();
                         view().gap(px(sp(5.0)))
-                            .child(provider_panel(d.clone(), b.ollama_models, b.ollama_status, b.local_state, b.local_busy, b.local_status, os, ost, osp, osv.clone()))
+                            .child(provider_panel(d.clone(), b.ollama_models, b.ollama_busy, b.ollama_status, b.local_state, b.local_busy, b.local_status, os, ost, osp, osv.clone()))
                             .child(
                                 view().gap(px(sp(2.0)))
                                     .child(ui_t("Deep", 12.0, 580, move || current_theme().ink_muted))
@@ -1930,19 +1944,17 @@ pub(crate) fn render_settings_body(b: SettingsViewBindings) -> impl IntoElement 
                 view().h(px(52.0))
                     .px(px(24.0))
                     .flex_row().items_center().justify_between()
+                    .gap(px(sp(3.0)))
                     .border_t_1()
                     .border_color(move || current_theme().divider)
+                    .child(footer_feedback(b.footer_latency, b.footer_status, b.footer_is_err))
                     .child(
-                        ui_t(move || b.footer_status.get(), 12.0, 450, move || {
-                            if b.footer_is_err.get() { current_theme().err } else { current_theme().ink_muted }})
-                        .accessibility_live_region(|| LiveRegion::Polite),)
-                    .child(
-                        view().flex_row().gap(px(8.0))
-                            .child(pill_btn(move || if b.test_busy.get() { "..." } else { "Test" }, false, move || on_test()))
+                        view().flex_row().gap(px(8.0)).flex_shrink(0.0)
+                            .child(test_pill_btn(b.test_busy, move || on_test()))
                             .child(pill_btn(move || if b.saved_flash.get() { "Saved" } else { "Save" }, true, move || on_save())),),)};
     view().flex_1().flex_row().child(sidebar).child(content)}
 fn provider_panel(
-    d: DraftState, ollama_models: Signal<Vec<String>>, ollama_status: Signal<String>, local_state: Signal<LocalLlmState>, local_busy: Signal<bool>, local_status: Signal<String>, on_scan: Rc<dyn Fn()>,
+    d: DraftState, ollama_models: Signal<Vec<String>>, ollama_busy: Signal<bool>, ollama_status: Signal<String>, local_state: Signal<LocalLlmState>, local_busy: Signal<bool>, local_status: Signal<String>, on_scan: Rc<dyn Fn()>,
     on_start: Rc<dyn Fn()>, on_stop: Rc<dyn Fn()>, on_submit: Rc<dyn Fn()>,
 ) -> impl IntoElement {
     let presets = view().flex_row().flex_wrap().gap(px(6.0)).children(PRESETS.iter().map(|p| {
@@ -1991,7 +2003,15 @@ fn provider_panel(
                 view().flex_row().gap(px(6.0))
                     .items_center()
                     .child(view().flex_1().child(well_single_input("Model", "qwen2.5:3b", d.model, submit_cb(&osv))))
-                    .child(popup_icon_btn("Refresh models", move || icon_refresh(current_theme().ink_hex), move || os())),))
+                    .child(button().accessibility_label("Refresh models")
+                        .w(px(24.0)).h(px(24.0)).rounded(px(12.0))
+                        .items_center().justify_center().flex_shrink(0.0)
+                        .transition().ease_spring(spring_snappy())
+                        .hover(|s| s.bg(move || current_theme().btn_hover).scale(motion_scale(SCALE_ICON)))
+                        .active(|s| s.scale(motion_scale(-SCALE_ICON)))
+                        .on_press(move || os())
+                        .child(when(move || ollama_busy.get() && !reduce_motion(), move || svg(move || icon_refresh(current_theme().ink_hex)).size(px(14.0)).animate_spin()))
+                        .child(when(move || !ollama_busy.get() || reduce_motion(), move || svg(move || icon_refresh(current_theme().ink_hex)).size(px(14.0))))),))
             .child(when(
                 move || !ollama_models.get().is_empty(),
                 move || {
@@ -2030,17 +2050,20 @@ fn provider_panel(
                     let o_st = os2.clone();
                     let o_sp = op2.clone();
                     view().flex_row().items_center().justify_between()
+                        .gap(px(sp(2.0)))
                         .pl(px(84.0))
                         .pt(px(2.0))
                         .child(
-                            view().flex_row().items_center()
-                                .gap(px(6.0))
-                                .child(view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(st_col))
-                                .child(ui_t(move || {
-                                    let st = local_status.get();
-                                    let os = ollama_status.get();
-                                    if os.is_empty() { st } else { format!("{st} · {os}") }
-                                }, 11.5, 450, move || current_theme().ink_muted)),)
+                            view().flex_1().min_w(px(0.0)).overflow_hidden().flex_row().items_center()
+                                .gap(px(sp(2.0)))
+                                .child(
+                                    view().flex_row().items_center().gap(px(6.0)).flex_shrink(0.0)
+                                        .child(view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).flex_shrink(0.0).bg(st_col))
+                                        .child(ui_t(move || local_status.get(), 11.5, 450, move || current_theme().ink_muted).flex_shrink(0.0)))
+                                .child(when(
+                                    move || !ollama_status.get().is_empty() && ollama_status.get() != local_status.get(),
+                                    move || ui_t(move || ollama_status.get(), 11.5, 450, move || current_theme().ink_muted)
+                                        .flex_1().min_w(px(0.0)).truncate().select_text())),)
                         .child(when(
                             move || local_state.get() != LocalLlmState::NotInstalled && !local_busy.get(),
                             move || {
@@ -2050,6 +2073,7 @@ fn provider_panel(
                                     .h(px(24.0))
                                     .px(px(10.0))
                                     .rounded(px(12.0))
+                                    .flex_shrink(0.0)
                                     .items_center()
                                     .justify_center()
                                     .bg(move || current_theme().btn)
@@ -2119,6 +2143,7 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
         .child(provider_panel(
             d.clone(),
             b.ollama_models,
+            b.ollama_busy,
             b.ollama_status,
             b.local_state,
             b.local_busy,
@@ -2143,14 +2168,15 @@ pub(crate) fn render_onboarding_body(b: OnboardingViewBindings) -> impl IntoElem
         .h(px(54.0))
         .px(px(24.0))
         .flex_row().items_center().justify_between()
+        .gap(px(sp(3.0)))
         .border_t_1()
         .border_color(move || current_theme().divider)
-        .child(button().accessibility_label("Settings").on_press({ let o = b.on_open_settings.clone(); move || o() }).child(ui_t("Settings", 12.5, 500, move || current_theme().ink_muted)))
+        .child(button().accessibility_label("Settings").flex_shrink(0.0).on_press({ let o = b.on_open_settings.clone(); move || o() }).child(ui_t("Settings", 12.5, 500, move || current_theme().ink_muted)))
+        .child(footer_feedback(b.footer_latency, b.footer_status, b.footer_is_err))
         .child(
             view().flex_row().items_center()
-                .gap(px(10.0))
-                .child(ui_t(move || b.footer_status.get(), 12.0, 450, move || if b.footer_is_err.get() { current_theme().err } else { current_theme().ink_muted }))
-                .child(pill_btn(move || if b.test_busy.get() { "..." } else { "Test" }, false, { let o = b.on_test.clone(); move || o() }))
+                .gap(px(8.0)).flex_shrink(0.0)
+                .child(test_pill_btn(b.test_busy, { let o = b.on_test.clone(); move || o() }))
                 .child(pill_btn(|| "Start", true, { let o = b.on_finish.clone(); move || o() })),);
     let root = view()
         .flex_1()
@@ -2188,19 +2214,20 @@ fn vocab_pane(
                 let (w, id, tr, ctx_s) = (e.word, e.id, e.translation, e.context);
                 let (w2, id2, os, od) = (w.clone(), id.clone(), on_speak.clone(), on_delete.clone());
                 view().flex_row().items_center().justify_between()
+                    .gap(px(sp(2.0)))
                     .px(px(sp(3.0)))
                     .py(px(10.0))
                     .rounded(px(CONTROL_RADIUS_PT + 2.0))
                     .border_curve(BorderCurve::Continuous)
                     .hover(|s| s.bg(move || current_theme().btn))
                     .child(
-                        view().flex_1().min_w(px(0.0))
+                        view().flex_1().min_w(px(0.0)).overflow_hidden()
                             .gap(px(2.0))
-                            .child(ui_t(w, 13.5, 580, move || current_theme().ink))
-                            .child(ui_t(tr, 12.5, 450, move || current_theme().ink_secondary))
-                            .child(when({ let c = ctx_s.clone(); move || !c.is_empty() }, move || ui_t(ctx_s.clone(), 11.0, 400, move || current_theme().ink_muted))),)
+                            .child(ui_t(w, 13.5, 580, move || current_theme().ink).select_text())
+                            .child(ui_t(tr, 12.5, 450, move || current_theme().ink_secondary).select_text())
+                            .child(when({ let c = ctx_s.clone(); move || !c.is_empty() }, move || ui_t(ctx_s.clone(), 11.0, 400, move || current_theme().ink_muted).select_text())),)
                     .child(
-                        view().flex_row().gap(px(2.0))
+                        view().flex_row().gap(px(2.0)).flex_shrink(0.0)
                             .child(popup_icon_btn("Speak", move || icon_volume(current_theme().ink_muted_hex), move || os(w2.clone())))
                             .child(popup_icon_btn("Delete", move || icon_close(current_theme().ink_muted_hex), move || od(id2.clone()))),)})),)}
 fn live_glass_preview() -> impl IntoElement {
@@ -2290,9 +2317,9 @@ pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> imp
         .child(popup_icon_btn("Copy", move || if state.copied.get() { icon_check(gink().ok) } else { icon_copy(gink().icon) }, { let o = actions.on_copy.clone(); move || o() }))
         .child(popup_icon_btn("Pin", move || icon_pin(if state.pinned.get() { gink().accent } else { gink().icon }, state.pinned.get()), { let o = actions.on_pin.clone(); move || o() }));
     let header = view().flex_row().items_center().justify_between().gap(px(sp(2.0)))
-        .child(view().flex_1().min_w(px(0.0)).flex_row().items_center().gap(px(sp(2.0)))
-            .child(ui_t(move || state.source.get(), 15.0, 600, move || gink().ink))
-            .child(when(move || state.dict_entry.get().map(|d| !d.phonetic.is_empty()).unwrap_or(false), move || ui_t(move || state.dict_entry.get().map(|d| format!("/{}/", d.phonetic)).unwrap_or_default(), 12.0, 450, move || gink().muted))))
+        .child(view().flex_1().min_w(px(0.0)).overflow_hidden().flex_row().items_center().gap(px(sp(2.0)))
+            .child(ui_t(move || state.source.get(), 15.0, 600, move || gink().ink).flex_shrink(1.0).min_w(px(0.0)).truncate().select_text())
+            .child(when(move || state.dict_entry.get().map(|d| !d.phonetic.is_empty()).unwrap_or(false), move || ui_t(move || state.dict_entry.get().map(|d| format!("/{}/", d.phonetic)).unwrap_or_default(), 12.0, 450, move || gink().muted).flex_shrink(0.0))))
         .child(action_cluster);
     let body = view().gap(px(sp(2.0)))
         .child(when(move || state.dict_entry.get().is_some(), move || {
@@ -2303,8 +2330,8 @@ pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> imp
                 .children(d.senses.into_iter().take(4).map(move |(pos, m)| {
                     view().flex_row().items_start().gap(px(sp(2.0)))
                         .child(pos_tag(pos.as_deref().unwrap_or_default(), move || state.glass_dark.get()))
-                        .child(view().flex_1().child(ui_t(m, 13.5, 480, move || gink().sec)))}))
-                .child(when(move || has_forms, move || ui_t(forms.clone(), 11.5, 450, move || gink().muted).pt(px(sp(1.0)))))}))
+                        .child(view().flex_1().min_w(px(0.0)).child(ui_t(m, 13.5, 480, move || gink().sec).select_text()))}))
+                .child(when(move || has_forms, move || ui_t(forms.clone(), 11.5, 450, move || gink().muted).select_text().pt(px(sp(1.0)))))}))
         .child(when(move || state.dict_entry.get().is_none() && state.status.get() == PopupStatus::Loading, move || {
             view().gap(px(sp(2.0))).children((0..state.skeleton_lines.get().clamp(1, 3)).map(move |i| {
                 let bar = view().h(px(12.0)).w(relative(if i == 0 { 0.88 } else { 0.62 })).rounded(px(6.0)).bg(move || if dark() { Color(0xFFFF_FF18) } else { Color(0x1414_1712) });
@@ -2313,7 +2340,7 @@ pub(crate) fn render_popup_card(state: PopupState, actions: PopupActions) -> imp
             let parsed = move || parse_dict_result(&state.result.get());
             view().flex_row().items_start().gap(px(sp(2.0)))
                 .child(when(move || state.mode.get() == TranslateMode::Dictionary && parsed().pos.is_some(), move || pos_tag(&parsed().pos.unwrap_or_default(), move || state.glass_dark.get())))
-                .child(view().flex_1().child(ui_t(move || if state.status.get() == PopupStatus::Error { state.result.get() } else if state.mode.get() == TranslateMode::Dictionary { parsed().meaning } else { state.result.get() }, 13.5, 480, move || if state.status.get() == PopupStatus::Error { current_theme().err } else { gink().ink })))
+                .child(view().flex_1().min_w(px(0.0)).child(ui_t(move || if state.status.get() == PopupStatus::Error { state.result.get() } else if state.mode.get() == TranslateMode::Dictionary { parsed().meaning } else { state.result.get() }, 13.5, 480, move || if state.status.get() == PopupStatus::Error { current_theme().err } else { gink().ink }).select_text()))
         }));
     let content = view().relative().w_full().px(px(sp(4.0))).py(px(14.0)).gap(px(sp(3.0))).child(header).child(body);
     let drive_aim = make_aim_driver(state.light_aim, Some(state.open));
@@ -2412,14 +2439,14 @@ pub(crate) fn render_direct_input_card(
                     let os = os.clone();
                     let oc = oc.clone();
                     view().pt(px(sp(1.0))).gap(px(sp(2.0))).bind_motion(&res_m)
-                        .child(view().flex_row().items_center().justify_between()
-                            .child(view().flex_row().items_center().gap(px(sp(2.0)))
-                                .child(ui_t(move || state.dict_entry.get().map(|d| d.word).unwrap_or_default(), 15.0, 600, move || gink().ink))
+                        .child(view().flex_row().items_center().justify_between().gap(px(sp(2.0)))
+                            .child(view().flex_1().min_w(px(0.0)).overflow_hidden().flex_row().items_center().gap(px(sp(2.0)))
+                                .child(ui_t(move || state.dict_entry.get().map(|d| d.word).unwrap_or_default(), 15.0, 600, move || gink().ink).flex_shrink(1.0).min_w(px(0.0)).truncate().select_text())
                                 .child(when(
                                     move || state.dict_entry.get().map(|d| !d.phonetic.is_empty()).unwrap_or(false),
-                                    move || ui_t(move || state.dict_entry.get().map(|d| format!("/{}/", d.phonetic)).unwrap_or_default(), 12.0, 450, move || gink().muted))))
+                                    move || ui_t(move || state.dict_entry.get().map(|d| format!("/{}/", d.phonetic)).unwrap_or_default(), 12.0, 450, move || gink().muted).flex_shrink(0.0))))
                             .child(view().h(px(cluster_r * 2.0)).px(px(2.0)).rounded(px(cluster_r)).border_curve(BorderCurve::Continuous)
-                                .flex_row().items_center().gap(px(2.0))
+                                .flex_row().items_center().gap(px(2.0)).flex_shrink(0.0)
                                 .bg(move || gink().cluster_bg)
                                 .child(popup_icon_btn("Speak", move || icon_volume(gink().icon), move || os()))
                                 .child(popup_icon_btn("Copy", move || if state.copied.get() { icon_check(gink().ok) } else { icon_copy(gink().icon) }, move || oc()))))
@@ -2428,18 +2455,18 @@ pub(crate) fn render_direct_input_card(
                             view().gap(px(sp(2.0))).children(senses.into_iter().take(4).map(move |(pos, m)| {
                                 view().flex_row().items_start().gap(px(sp(2.0)))
                                     .child(pos_tag(pos.as_deref().unwrap_or_default(), move || state.glass_dark.get()))
-                                    .child(view().flex_1().child(ui_t(m, 13.5, 480, move || gink().sec)))}))
+                                    .child(view().flex_1().min_w(px(0.0)).child(ui_t(m, 13.5, 480, move || gink().sec).select_text()))}))
                         }))
                         .child(when(
                             move || state.dict_entry.get().map(|d| !d.forms.is_empty()).unwrap_or(false),
-                            move || ui_t(move || state.dict_entry.get().map(|d| d.forms).unwrap_or_default(), 11.5, 450, move || gink().muted).pt(px(sp(1.0)))))
+                            move || ui_t(move || state.dict_entry.get().map(|d| d.forms).unwrap_or_default(), 11.5, 450, move || gink().muted).select_text().pt(px(sp(1.0)))))
                 }
             },))
         .child(when(
             move || state.dict_entry.get().is_none() && !state.result.get().is_empty(),
             move || {
                 view().pt(px(sp(1.0)))
-                    .child(ui_t(move || state.result.get(), 13.5, 480, move || gink().ink))},));
+                    .child(ui_t(move || state.result.get(), 13.5, 480, move || gink().ink).select_text())},));
     let drive_aim = make_aim_driver(state.light_aim, Some(state.open));
     let on_move = move |ev: &MouseEvent| {
         let (w, h) = state.bounds.get_untracked().map(|r| (r.width() as f32, r.height().max(120) as f32)).unwrap_or((460.0, 120.0));
@@ -2560,6 +2587,53 @@ fn popup_icon_btn(label: &'static str, icon_src: impl Fn() -> ImageSrc + 'static
         .active(|s| s.scale(motion_scale(-SCALE_ICON)))
         .on_press(move || on_click())
         .child(svg(icon_src).size(px(14.0)))}
+fn footer_feedback(latency: Signal<Option<u128>>, status: Signal<String>, is_err: Signal<bool>) -> impl IntoElement {
+    view().flex_1().min_w(px(0.0)).overflow_hidden()
+        .flex_row().items_center().gap(px(sp(2.0)))
+        .child(when(
+            move || latency.get().is_some() && !is_err.get(),
+            move || {
+                view().h(px(22.0)).px(px(8.0)).rounded(px(11.0)).flex_shrink(0.0)
+                    .bg(move || current_theme().well)
+                    .items_center().justify_center()
+                    .child(ui_t(
+                        move || format!("{} ms", latency.get().unwrap_or(0)),
+                        11.0,
+                        580,
+                        move || current_theme().ok,
+                    ).font_feature_settings("'tnum'"))},))
+        .child(when(
+            move || !status.get().is_empty(),
+            move || {
+                ui_t(
+                    move || status.get(),
+                    12.0,
+                    450,
+                    move || if is_err.get() { current_theme().err } else { current_theme().ink_muted },
+                )
+                .flex_1().min_w(px(0.0)).truncate().select_text()
+                .accessibility_live_region(|| LiveRegion::Polite)},))}
+fn test_pill_btn(busy: Signal<bool>, on_click: impl Fn() + 'static) -> impl IntoElement {
+    button().accessibility_label("Test")
+        .h(px(32.0))
+        .min_w(px(58.0))
+        .px(px(15.0))
+        .rounded(px(16.0))
+        .items_center().justify_center()
+        .bg(move || current_theme().btn)
+        .transition().ease_spring(spring_snappy())
+        .hover(|s| s.bg(move || current_theme().btn_hover).scale(motion_scale(SCALE_BTN)))
+        .active(|s| s.scale(motion_scale(-SCALE_BTN)))
+        .on_press(move || on_click())
+        .child(when(
+            move || busy.get(),
+            move || {
+                let icon = svg(move || icon_loader(current_theme().ink_hex)).size(px(14.0));
+                if reduce_motion() { icon } else { icon.animate_spin() }
+            },))
+        .child(when(
+            move || !busy.get(),
+            move || ui_t("Test", 12.5, 580, move || current_theme().ink),))}
 fn pill_btn(label: impl IntoReactive<SharedString> + 'static, primary: bool, on_click: impl Fn() + 'static) -> impl IntoElement {
     button().accessibility_label("Action")
         .h(px(32.0))

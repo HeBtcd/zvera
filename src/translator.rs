@@ -268,21 +268,104 @@ pub fn ollama_tags_url(endpoint: &str) -> Option<String> {
         return None;}
     let auth = rest.split(['/', '?', '#']).next()?;
     (!auth.is_empty()).then(|| format!("{scheme}://{auth}/api/tags"))}
+pub fn openai_models_url(endpoint: &str) -> Option<String> {
+    let (scheme, rest) = endpoint.trim().split_once("://")?;
+    if scheme != "http" && scheme != "https" {
+        return None;}
+    let auth = rest.split(['/', '?', '#']).next()?;
+    (!auth.is_empty()).then(|| format!("{scheme}://{auth}/v1/models"))}
+fn extract_url_host(raw: &str) -> Option<String> {
+    let rest = raw
+        .find("http://")
+        .map(|i| &raw[i + 7..])
+        .or_else(|| raw.find("https://").map(|i| &raw[i + 8..]))?;
+    let host = rest.split(['/', '?', '#', ' ', '\r', '\n']).next()?;
+    let trimmed = host.trim_end_matches(':');
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+pub fn humanize_error(raw: &str) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = collapsed.to_ascii_lowercase();
+    let host = extract_url_host(&collapsed);
+    if lower.contains("connection failed")
+        || lower.contains("actively refused")
+        || lower.contains("os error 10061")
+        || lower.contains("connection refused")
+    {
+        return match host {
+            Some(h) => format!("Connection refused ({h})"),
+            None => "Connection refused".to_string(),
+        };
+    }
+    if lower.contains("timed out") || lower.contains("timeout") {
+        return "Request timed out".to_string();
+    }
+    if lower.contains("dns failed") || lower.contains("failed to lookup") {
+        return "Host unreachable".to_string();
+    }
+    if lower.contains("http 401") || lower.contains("http 403") {
+        return "Unauthorized (check API key)".to_string();
+    }
+    if lower.contains("http 404") {
+        return "Endpoint or model not found (404)".to_string();
+    }
+    if lower.contains("http 429") {
+        return "Rate limited (429)".to_string();
+    }
+    if lower.contains("http 5") {
+        return "Server error".to_string();
+    }
+    match collapsed.char_indices().nth(96) {
+        Some((i, _)) => collapsed[..i].trim_end().to_string(),
+        None => collapsed,
+    }
+}
+fn parse_model_list(val: &Value) -> Vec<String> {
+    let mut names: Vec<String> = val
+        .get("data")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m.get("id").and_then(|v| v.as_str()).map(str::to_string))
+        .collect();
+    if names.is_empty() {
+        names = val
+            .get("models")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("name").and_then(|v| v.as_str()).map(str::to_string))
+            .collect();
+    }
+    names.sort();
+    names.dedup();
+    names
+}
 pub fn fetch_ollama_models(endpoint: &str) -> Result<Vec<String>, String> {
-    let url = ollama_tags_url(endpoint).ok_or("Invalid local URL")?;
+    let tags = ollama_tags_url(endpoint).ok_or("Invalid local URL")?;
+    let models = openai_models_url(endpoint).ok_or("Invalid local URL")?;
+    let urls = if endpoint.contains(":11434") { [tags, models] } else { [models, tags] };
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(3))
         .timeout_read(Duration::from_secs(5))
         .build();
-    let raw = agent.get(&url).call().map_err(|e| format!("Ollama unreachable: {e}"))?
-        .into_string().map_err(|e| format!("Read failed: {e}"))?;
-    let val: Value = serde_json::from_str(&raw).map_err(|e| format!("Invalid JSON: {e}"))?;
-    let mut names: Vec<String> = val.get("models").and_then(|v| v.as_array())
-        .into_iter().flatten()
-        .filter_map(|m| m.get("name").and_then(|v| v.as_str()).map(str::to_string))
-        .collect();
-    names.sort();
-    Ok(names)}
+    let mut last_err = String::new();
+    for url in urls {
+        match agent.get(&url).call() {
+            Ok(resp) => {
+                let raw = resp.into_string().map_err(|e| humanize_error(&e.to_string()))?;
+                let val: Value = serde_json::from_str(&raw).map_err(|e| format!("Invalid JSON: {e}"))?;
+                return Ok(parse_model_list(&val));
+            }
+            Err(ureq::Error::Status(code, _)) => {
+                last_err = format!("HTTP {code}");
+            }
+            Err(ureq::Error::Transport(t)) => {
+                last_err = humanize_error(&t.to_string());
+            }
+        }
+    }
+    Err(if last_err.is_empty() { "Server offline".to_string() } else { last_err })}
 fn is_stale(my_gen: u64, active_gen: &Arc<AtomicU64>) -> bool {
     active_gen.load(Ordering::Acquire) != my_gen}
 pub fn is_local_url(url: &str) -> bool {
@@ -485,4 +568,40 @@ mod tests {
     fn rewrite_mode_and_prompt_stay_distinct() {
         assert_ne!(TranslateMode::Rewrite, TranslateMode::Standard);
         assert!(REWRITE_SYSTEM_PROMPT.contains("X/GitHub/Slack"));
-        assert_ne!(classify_query("hello"), TranslateMode::Rewrite);}}
+        assert_ne!(classify_query("hello"), TranslateMode::Rewrite);}
+    #[test]
+    fn discovers_openai_models_and_humanizes_errors() {
+        assert_eq!(
+            openai_models_url("http://127.0.0.1:8080/v1/chat/completions"),
+            Some("http://127.0.0.1:8080/v1/models".to_string())
+        );
+        assert_eq!(openai_models_url("invalid"), None);
+        assert_eq!(
+            humanize_error("Network error: http://127.0.0.1:8080/v1/chat/completions: Connection Failed: Connect error: os error 10061"),
+            "Connection refused (127.0.0.1:8080)"
+        );
+        assert_eq!(
+            humanize_error("HTTP 401: {\"error\":\"bad key\"}"),
+            "Unauthorized (check API key)"
+        );
+        assert_eq!(
+            humanize_error("HTTP 404: not found"),
+            "Endpoint or model not found (404)"
+        );
+        assert_eq!(
+            humanize_error("HTTP 429: too many requests"),
+            "Rate limited (429)"
+        );
+        assert_eq!(
+            humanize_error("HTTP 502: bad gateway"),
+            "Server error"
+        );
+        assert_eq!(
+            humanize_error("Request timed out waiting for headers"),
+            "Request timed out"
+        );
+        assert_eq!(
+            humanize_error("Dns Failed: failed to lookup address information"),
+            "Host unreachable"
+        );
+    }}
