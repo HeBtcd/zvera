@@ -12,11 +12,12 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetClassNameW, GetForegroundWindow, GetMessageW,
-    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, GWL_STYLE, KBDLLHOOKSTRUCT, MSG,
-    MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WS_CAPTION, WS_THICKFRAME,
+    CallNextHookEx, DispatchMessageW, GetClassNameW, GetCursorInfo, GetForegroundWindow,
+    GetMessageW, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, LoadCursorW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
+    CURSORINFO, CURSOR_SHOWING, GWL_STYLE, IDC_IBEAM, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_RBUTTONDOWN, WM_SYSKEYDOWN, WS_CAPTION, WS_THICKFRAME,
 };
 
 #[link(name = "shell32")]
@@ -28,7 +29,7 @@ extern "system" {
 pub enum HookEvent {
     OutsideClick,
     BubbleOutsideClick,
-    DragSelect(POINT),
+    DragSelect { pt: POINT, text_cursor: bool },
     Escape,
     FullscreenChanged(bool),
 }
@@ -91,7 +92,26 @@ struct HookContext {
 
 static HOOK_CTX: OnceLock<HookContext> = OnceLock::new();
 thread_local! {
-    static DRAG_START: Cell<Option<(i32, i32, Instant)>> = const { Cell::new(None) };
+    static DRAG_START: Cell<Option<(i32, i32, isize, Option<RECT>, bool, Instant)>> = const { Cell::new(None) };
+}
+
+pub fn is_ibeam_cursor() -> bool {
+    unsafe {
+        let mut ci = CURSORINFO {
+            cbSize: std::mem::size_of::<CURSORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetCursorInfo(&mut ci).is_err() || (ci.flags.0 & CURSOR_SHOWING.0) == 0 {
+            return false;
+        }
+        LoadCursorW(None, IDC_IBEAM)
+            .ok()
+            .is_some_and(|ib| ci.hCursor == ib)
+    }
+}
+
+fn rect_changed(a: RECT, b: RECT) -> bool {
+    a.left != b.left || a.top != b.top || a.right != b.right || a.bottom != b.bottom
 }
 
 pub fn start_hooks(shared: Arc<HookShared>, tx: UnboundedSender<HookEvent>) {
@@ -214,15 +234,39 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
                         let _ = ctx.tx.send(HookEvent::BubbleOutsideClick);
                     }
                     if msg == WM_LBUTTONDOWN {
-                        DRAG_START.set((ctx.shared.drag_enabled.load(Ordering::Acquire) && !inside).then(|| (pt.x, pt.y, Instant::now())));
+                        let start = (ctx.shared.drag_enabled.load(Ordering::Acquire) && !inside).then(|| {
+                            let fg = GetForegroundWindow();
+                            let fg_rect = if !fg.0.is_null() {
+                                let mut r = RECT::default();
+                                GetWindowRect(fg, &mut r).ok().map(|_| r)
+                            } else {
+                                None
+                            };
+                            (pt.x, pt.y, fg.0 as isize, fg_rect, is_ibeam_cursor(), Instant::now())
+                        });
+                        DRAG_START.set(start);
                     }
-                } else if let Some((sx, sy, started)) = DRAG_START.take() {
+                } else if let Some((sx, sy, fg_id, fg_rect, start_ibeam, started)) = DRAG_START.take() {
+                    let window_moved_or_resized = match fg_rect {
+                        Some(prev) if fg_id != 0 => {
+                            let fg_now = GetForegroundWindow();
+                            if fg_now.0 as isize == fg_id {
+                                let mut cur = RECT::default();
+                                GetWindowRect(fg_now, &mut cur).is_ok() && rect_changed(prev, cur)
+                            } else {
+                                false
+                            }
+                        }
+                        _ => false,
+                    };
                     if ctx.shared.drag_enabled.load(Ordering::Acquire)
                         && !inside
+                        && !window_moved_or_resized
                         && ((pt.x - sx).abs() >= 12 || (pt.y - sy).abs() >= 12)
                         && started.elapsed() >= Duration::from_millis(120)
                     {
-                        let _ = ctx.tx.send(HookEvent::DragSelect(pt));
+                        let text_cursor = start_ibeam || is_ibeam_cursor();
+                        let _ = ctx.tx.send(HookEvent::DragSelect { pt, text_cursor });
                     }
                 }
             }
@@ -261,6 +305,14 @@ mod tests {
         assert!(!s.contains_bubble_point(POINT { x: 99, y: 220 }));
         s.set_bubble_open(false);
         assert!(!s.bubble_open.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn detects_window_rect_change() {
+        let a = RECT { left: 100, top: 100, right: 800, bottom: 600 };
+        assert!(!rect_changed(a, a));
+        assert!(rect_changed(a, RECT { left: 101, ..a }));
+        assert!(rect_changed(a, RECT { right: 820, ..a }));
     }
 
     #[test]

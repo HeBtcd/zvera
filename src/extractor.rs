@@ -1,6 +1,7 @@
 use crate::layout::Bounds;
 use std::ffi::c_void;
 use std::mem::size_of;
+use std::ops::ControlFlow;
 use std::ptr;
 use std::sync::{mpsc, Mutex};
 use std::thread;
@@ -24,7 +25,8 @@ use windows::Win32::System::Ole::{
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationTextPattern, TextUnit_Paragraph, UIA_TextPatternId,};
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
+    TextUnit_Paragraph, UIA_TextPatternId, UIA_WindowControlTypeId,};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -35,10 +37,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const MAX_TEXT_CHARS: usize = 4096;
 const MAX_CONTEXT_CHARS: usize = 600;
 const UIA_TIMEOUT: Duration = Duration::from_millis(300);
+const SETTLE_FRAME: Duration = Duration::from_millis(16);
 const MAX_ABANDONED_UIA_WORKERS: usize = 3;
+#[derive(Default)]
+struct UiaProbe {
+    fact: Option<SelectionFact>,
+    saw_text_pattern: bool,}
 struct UiaRequest {
     cursor_pt: POINT,
-    reply: mpsc::SyncSender<Option<SelectionFact>>,}
+    reply: mpsc::SyncSender<UiaProbe>,}
 struct UiaWorkerState {
     tx: Option<mpsc::Sender<UiaRequest>>, worker_id: u64,
     abandoned: usize,}
@@ -46,7 +53,7 @@ static UIA_WORKER: Mutex<UiaWorkerState> = Mutex::new(UiaWorkerState {
     tx: None, worker_id: 0,
     abandoned: 0,});
 static CLIPBOARD_LOCK: Mutex<()> = Mutex::new(());
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SelectionFact {
     pub text: String,
     pub context: String,
@@ -149,6 +156,20 @@ pub fn extract_selection(cursor_pt: POINT, allow_clipboard_fallback: bool) -> Op
         let proc_name = foreground_process_name();
         return copy_via_clipboard(cursor_pt, false, is_terminal_process(&proc_name), 240);}
     None}
+pub fn extract_drag_selection(cursor_pt: POINT, text_cursor: bool) -> Option<SelectionFact> {
+    let first = try_uia_probe(cursor_pt);
+    if let Some(mut fact) = first.fact {
+        fact.text = normalize_pdf_text(&fact.text);
+        return Some(fact);}
+    thread::sleep(SETTLE_FRAME);
+    let second = try_uia_probe(cursor_pt);
+    if let Some(mut fact) = second.fact {
+        fact.text = normalize_pdf_text(&fact.text);
+        return Some(fact);}
+    let in_text_surface = text_cursor || first.saw_text_pattern || second.saw_text_pattern;
+    if in_text_surface && !is_terminal_process(&foreground_process_name()) {
+        return copy_via_clipboard(cursor_pt, false, false, 140);}
+    None}
 pub fn extract_for_rewrite(cursor_pt: POINT) -> Option<SelectionFact> {
     if let Some(fact) = extract_selection(cursor_pt, true) {
         if !fact.text.trim().is_empty() {
@@ -234,46 +255,124 @@ fn spawn_uia_worker() -> mpsc::Sender<UiaRequest> {
             return;}
         let uia: Option<IUIAutomation> = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
         while let Ok(req) = rx.recv() {
-            let fact = uia.as_ref().and_then(|u| try_uia_selection_with(u, req.cursor_pt));
-            let _ = req.reply.try_send(fact);}
+            let probe = uia
+                .as_ref()
+                .map(|u| try_uia_probe_with(u, req.cursor_pt))
+                .unwrap_or_default();
+            let _ = req.reply.try_send(probe);}
         drop(uia);
         if should_uninit {
             CoUninitialize();}});
     tx}
 fn try_uia_selection(cursor_pt: POINT) -> Option<SelectionFact> {
+    try_uia_probe(cursor_pt).fact}
+fn try_uia_probe(cursor_pt: POINT) -> UiaProbe {
     let (tx, my_id) = {
         let mut state = UIA_WORKER.lock().unwrap_or_else(|e| e.into_inner());
         if state.tx.is_none() {
             if state.abandoned >= MAX_ABANDONED_UIA_WORKERS {
-                return None;}
+                return UiaProbe::default();}
             state.worker_id = state.worker_id.wrapping_add(1);
             state.tx = Some(spawn_uia_worker());}
-        (state.tx.as_ref()?.clone(), state.worker_id)};
+        (match state.tx.as_ref() {
+            Some(t) => t.clone(),
+            None => return UiaProbe::default(),
+        }, state.worker_id)};
     let (reply_tx, reply_rx) = mpsc::sync_channel(1);
     if tx.send(UiaRequest { cursor_pt, reply: reply_tx }).is_err() {
         let mut state = UIA_WORKER.lock().unwrap_or_else(|e| e.into_inner());
         if state.worker_id == my_id {
             state.tx = None;}
-        return None;}
+        return UiaProbe::default();}
     match reply_rx.recv_timeout(UIA_TIMEOUT) {
-        Ok(fact) => fact,
+        Ok(probe) => probe,
         Err(err) => {
             let mut state = UIA_WORKER.lock().unwrap_or_else(|e| e.into_inner());
             if state.worker_id == my_id {
                 state.tx = None;
                 if matches!(err, mpsc::RecvTimeoutError::Timeout) {
                     state.abandoned += 1;}}
-            None}}}
-unsafe fn try_uia_selection_with(uia: &IUIAutomation, cursor_pt: POINT) -> Option<SelectionFact> {
-    let elem = uia.GetFocusedElement().ok()?;
-    let pattern: IUIAutomationTextPattern = elem.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
-    let ranges = pattern.GetSelection().ok()?;
-    if ranges.Length().ok()? == 0 {
-        return None;}
-    let range = ranges.GetElement(0).ok()?;
-    let text = range.GetText(MAX_TEXT_CHARS as i32).ok()?.to_string().trim().to_string();
+            UiaProbe::default()}}}
+unsafe fn try_uia_probe_with(uia: &IUIAutomation, cursor_pt: POINT) -> UiaProbe {
+    let mut saw_text_pattern = false;
+    if let Ok(elem) = uia.GetFocusedElement() {
+        let probe = probe_ancestors(uia, elem, cursor_pt);
+        if probe.fact.is_some() {
+            return probe;
+        }
+        saw_text_pattern |= probe.saw_text_pattern;
+    }
+    if let Ok(elem) = uia.ElementFromPoint(cursor_pt) {
+        let probe = probe_ancestors(uia, elem, cursor_pt);
+        return UiaProbe {
+            fact: probe.fact,
+            saw_text_pattern: saw_text_pattern || probe.saw_text_pattern,
+        };
+    }
+    UiaProbe { fact: None, saw_text_pattern }
+}
+
+unsafe fn same_process_ancestors(
+    uia: &IUIAutomation,
+    start: IUIAutomationElement,
+) -> impl Iterator<Item = IUIAutomationElement> + '_ {
+    let start_pid = start.CurrentProcessId().ok();
+    let walker = uia.ControlViewWalker().ok();
+    std::iter::successors(Some(start), move |cur| {
+        if cur.CurrentControlType().ok()? == UIA_WindowControlTypeId {
+            return None;
+        }
+        let parent = walker.as_ref()?.GetParentElement(cur).ok()?;
+        if parent.CurrentProcessId().ok() != start_pid {
+            return None;
+        }
+        if uia.CompareElements(cur, &parent).is_ok_and(|same| same.as_bool()) {
+            return None;
+        }
+        Some(parent)
+    })
+}
+
+unsafe fn probe_ancestors(
+    uia: &IUIAutomation,
+    start: IUIAutomationElement,
+    cursor_pt: POINT,
+) -> UiaProbe {
+    match same_process_ancestors(uia, start).try_fold(false, |saw_tp, elem| {
+        let (fact, has_tp) = inspect_uia_element(&elem, cursor_pt);
+        match fact {
+            Some(f) => ControlFlow::Break(f),
+            None => ControlFlow::Continue(saw_tp || has_tp),
+        }
+    }) {
+        ControlFlow::Break(fact) => UiaProbe { fact: Some(fact), saw_text_pattern: true },
+        ControlFlow::Continue(saw_tp) => UiaProbe { fact: None, saw_text_pattern: saw_tp },
+    }
+}
+
+unsafe fn inspect_uia_element(
+    elem: &IUIAutomationElement,
+    cursor_pt: POINT,
+) -> (Option<SelectionFact>, bool) {
+    let Ok(pattern) = elem.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) else {
+        return (None, false);
+    };
+    let Ok(ranges) = pattern.GetSelection() else {
+        return (None, true);
+    };
+    if ranges.Length().unwrap_or(0) == 0 {
+        return (None, true);
+    }
+    let Ok(range) = ranges.GetElement(0) else {
+        return (None, true);
+    };
+    let Ok(bstr) = range.GetText(MAX_TEXT_CHARS as i32) else {
+        return (None, true);
+    };
+    let text = bstr.to_string().trim().to_string();
     if text.is_empty() {
-        return None;}
+        return (None, true);
+    }
     let context = range
         .Clone()
         .ok()
@@ -285,7 +384,7 @@ unsafe fn try_uia_selection_with(uia: &IUIAutomation, cursor_pt: POINT) -> Optio
         .filter(|ctx| !ctx.is_empty() && ctx != &text)
         .unwrap_or_default();
     let anchor_rect = bounding_rect_from_range(&range);
-    Some(SelectionFact { text, context, anchor_rect, cursor_pt })}
+    (Some(SelectionFact { text, context, anchor_rect, cursor_pt }), true)}
 unsafe fn bounding_rect_from_range(
     range: &windows::Win32::UI::Accessibility::IUIAutomationTextRange,
 ) -> Option<RECT> {

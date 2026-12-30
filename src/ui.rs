@@ -5,8 +5,8 @@ use crate::config::{
     Config, Provider, PRESETS,};
 use crate::dict::{self, DictEntry};
 use crate::extractor::{
-    current_cursor_pos, extract_for_rewrite, extract_selection, monitor_layout_at,
-    normalize_pdf_text, prewarm_uia, replace_selection_text, SelectionFact,};
+    current_cursor_pos, extract_drag_selection, extract_for_rewrite, extract_selection,
+    monitor_layout_at, normalize_pdf_text, prewarm_uia, replace_selection_text, SelectionFact,};
 use crate::glass::{
     aim_from_cursor, ambient_mesh_shader, card_shader, card_uniforms_with_aim,
     choose_glass_dark, icon_book, icon_brand_mark, icon_check, icon_close, icon_copy, icon_cpu,
@@ -408,10 +408,11 @@ pub(crate) struct BubbleState {
     pub bounds: Signal<Option<Bounds>>,
     pub glass_dark: Signal<bool>,
     pub backdrop: Signal<Option<CapturedBackdrop>>,
-    pub last_cursor: Signal<(i32, i32)>,}
+    pub last_cursor: Signal<(i32, i32)>,
+    pub pending: Signal<Option<(SelectionFact, Bounds, f32)>>,}
 impl BubbleState {
     fn new() -> Self {
-        Self { open: signal(false), bounds: signal(None), glass_dark: signal(true), backdrop: signal(None), last_cursor: signal((0, 0)) }}}
+        Self { open: signal(false), bounds: signal(None), glass_dark: signal(true), backdrop: signal(None), last_cursor: signal((0, 0)), pending: signal(None) }}}
 #[derive(Clone, Copy)]
 pub(crate) struct RewritePillState {
     pub fsm: Signal<RewritePillFsm>,
@@ -597,6 +598,7 @@ enum UiEvent {
     OcrSelected { rect: Bounds, scale: f32, live: bool },
     LiveOcrStop,
     LiveOcrUpdated { gen: u64, text: String },
+    BubbleReady { gen: u64, fact: SelectionFact, work: Bounds, scale: f32, rect: Bounds, backdrop: Option<CapturedBackdrop> },
     BubbleClicked,
     Hook(HookEvent),
     Stream(TranslateEvent),
@@ -622,7 +624,7 @@ struct AppCtx {
     footer_latency: Signal<Option<u128>>, footer_status: Signal<String>, footer_is_err: Signal<bool>, ollama_models: Signal<Vec<String>>, ollama_busy: Signal<bool>, ollama_status: Signal<String>, local_state: Signal<LocalLlmState>, local_busy: Signal<bool>,
     local_status: Signal<String>, vocab_entries: Signal<Vec<VocabEntry>>, vocab_query: Signal<String>, vocab_status: Signal<String>, vocab_export_flash: Signal<bool>, active_gen: Arc<AtomicU64>,
     direct_gen: Arc<AtomicU64>, live_gen: Arc<AtomicU64>, extract_gen: Arc<AtomicU64>, test_gen: Arc<AtomicU64>, saved_gen: Arc<AtomicU64>, export_gen: Arc<AtomicU64>, copy_gen: Arc<AtomicU64>,
-    ollama_gen: Arc<AtomicU64>, reg_gen: Arc<AtomicU64>, hook_shared: Arc<HookShared>, scale_bits: Arc<AtomicU32>, work_area: Arc<std::sync::Mutex<Bounds>>,
+    ollama_gen: Arc<AtomicU64>, reg_gen: Arc<AtomicU64>, bubble_gen: Arc<AtomicU64>, hook_shared: Arc<HookShared>, scale_bits: Arc<AtomicU32>, work_area: Arc<std::sync::Mutex<Bounds>>,
     settings_win: Rc<RefCell<Option<WindowRef>>>,
     tx: UnboundedSender<UiEvent>,}
 impl AppCtx {
@@ -739,6 +741,8 @@ impl AppCtx {
         self.hook_shared.popup_open.store(false, Ordering::Release);
         self.hook_shared.popup_pinned.store(false, Ordering::Release);}
     fn hide_bubble(&self) {
+        self.bubble_gen.fetch_add(1, Ordering::AcqRel);
+        self.bubble.pending.set(None);
         self.bubble.open.set(false);
         self.hook_shared.set_bubble_open(false);}
     fn start_translation(&self, text: String, context: String, mode: TranslateMode, work: Bounds, scale: f32, anchor: Option<Bounds>, cursor: (i32, i32), backdrop: Option<CapturedBackdrop>) {
@@ -840,6 +844,7 @@ pub fn App() -> impl IntoElement {
         direct_gen: Arc::new(AtomicU64::new(0)), live_gen: Arc::new(AtomicU64::new(0)), extract_gen: Arc::new(AtomicU64::new(0)), test_gen: Arc::new(AtomicU64::new(0)),
         saved_gen: Arc::new(AtomicU64::new(0)), export_gen: Arc::new(AtomicU64::new(0)), copy_gen: Arc::new(AtomicU64::new(0)), ollama_gen: Arc::new(AtomicU64::new(0)),
         reg_gen: Arc::new(AtomicU64::new(0)),
+        bubble_gen: Arc::new(AtomicU64::new(0)),
         hook_shared,
         scale_bits: Arc::new(AtomicU32::new(1.0f32.to_bits())),
         work_area: Arc::new(std::sync::Mutex::new(Bounds { left: 0, top: 0, right: 1920, bottom: 1040 })),
@@ -1199,8 +1204,38 @@ pub fn App() -> impl IntoElement {
                     UiEvent::RewriteHide { gen } => {
                         if gen == c.active_gen.load(Ordering::Acquire) {
                             c.rewrite.fsm.set(RewritePillFsm::Hidden);}}
+                    UiEvent::BubbleReady { gen, fact, work, scale, rect, backdrop } => {
+                        if gen != c.bubble_gen.load(Ordering::Acquire) || c.is_paused() { continue; }
+                        let gd = backdrop.as_ref().map(|b| choose_glass_dark(b.levels, dark())).unwrap_or_else(dark);
+                        let cur = ((fact.cursor_pt.x as f32 / scale).round() as i32, (fact.cursor_pt.y as f32 / scale).round() as i32);
+                        c.bubble.last_cursor.set(cur);
+                        c.bubble.bounds.set(Some(rect));
+                        c.bubble.backdrop.set(backdrop);
+                        c.bubble.glass_dark.set(gd);
+                        c.bubble.pending.set(Some((fact, work, scale)));
+                        c.hook_shared.set_bubble_rect(rect.to_physical(scale));
+                        c.hook_shared.set_bubble_open(true);
+                        c.bubble.open.set(true);}
                     UiEvent::BubbleClicked => {
-                        let _ = c.tx.send(UiEvent::TriggerSelection { deep: false, allow_clip: true, from_drag: true });}
+                        let pending = c.bubble.pending.get_untracked();
+                        c.hide_bubble();
+                        if let Some((fact, work, scale)) = pending {
+                            let g = c.extract_gen.fetch_add(1, Ordering::AcqRel) + 1;
+                            let ex_gen = c.extract_gen.clone();
+                            let tx = c.tx.clone();
+                            let cfg = c.live_cfg.get_untracked();
+                            let (max_w, max_h) = (cfg.max_width, cfg.max_height);
+                            thread::spawn(move || {
+                                if ex_gen.load(Ordering::Acquire) != g { return; }
+                                let mode = classify_query(&fact.text);
+                                let anchor = fact.anchor_rect.map(|r| Bounds {
+                                    left: (r.left as f32 / scale).round() as i32, top: (r.top as f32 / scale).round() as i32, right: (r.right as f32 / scale).round() as i32,
+                                    bottom: (r.bottom as f32 / scale).round() as i32,});
+                                let cur = ((fact.cursor_pt.x as f32 / scale).round() as i32, (fact.cursor_pt.y as f32 / scale).round() as i32);
+                                let probe = compute_popup_rect(anchor, cur, work, (max_w, 120));
+                                let cap_rect = Bounds { left: probe.left, top: probe.top, right: probe.right, bottom: (probe.top + max_h).min(work.bottom) };
+                                let backdrop = capture_screen_rect(cap_rect, scale);
+                                let _ = tx.send(UiEvent::SelectionReady { gen: g, fact, mode, work, scale, backdrop });});}}
                     UiEvent::Hook(h) => match h {
                         HookEvent::OutsideClick | HookEvent::Escape => c.hide_popup(),
                         HookEvent::BubbleOutsideClick => c.hide_bubble(),
@@ -1208,25 +1243,42 @@ pub fn App() -> impl IntoElement {
                             c.fullscreen_active.set(active);
                             c.sync_pause_state();
                         }
-                        HookEvent::DragSelect(pt) => {
+                        HookEvent::DragSelect { pt, text_cursor } => {
                             if c.is_paused() || is_self_foreground() { continue; }
                             let cfg = c.live_cfg.get_untracked();
                             if cfg.drag_select {
-                                let _ = c.tx.send(UiEvent::TriggerSelection { deep: false, allow_clip: true, from_drag: true });
+                                let g = c.extract_gen.fetch_add(1, Ordering::AcqRel) + 1;
+                                let ex_gen = c.extract_gen.clone();
+                                let tx = c.tx.clone();
+                                let (max_w, max_h) = (cfg.max_width, cfg.max_height);
+                                thread::spawn(move || {
+                                    let Some(fact) = extract_drag_selection(pt, text_cursor) else { return; };
+                                    if fact.text.trim().is_empty() || ex_gen.load(Ordering::Acquire) != g { return; }
+                                    let (work, scale) = monitor_layout_at(pt);
+                                    let mode = classify_query(&fact.text);
+                                    let anchor = fact.anchor_rect.map(|r| Bounds {
+                                        left: (r.left as f32 / scale).round() as i32, top: (r.top as f32 / scale).round() as i32, right: (r.right as f32 / scale).round() as i32,
+                                        bottom: (r.bottom as f32 / scale).round() as i32,});
+                                    let cur = ((pt.x as f32 / scale).round() as i32, (pt.y as f32 / scale).round() as i32);
+                                    let probe = compute_popup_rect(anchor, cur, work, (max_w, 120));
+                                    let cap_rect = Bounds { left: probe.left, top: probe.top, right: probe.right, bottom: (probe.top + max_h).min(work.bottom) };
+                                    let backdrop = capture_screen_rect(cap_rect, scale);
+                                    if ex_gen.load(Ordering::Acquire) != g { return; }
+                                    let _ = tx.send(UiEvent::SelectionReady { gen: g, fact, mode, work, scale, backdrop });});
                             } else if cfg.drag_bubble {
-                                let (work, scale) = monitor_layout_at(pt);
-                                let cx = (pt.x as f32 / scale).round() as i32;
-                                let cy = (pt.y as f32 / scale).round() as i32;
-                                let rect = compute_popup_rect(None, (cx, cy), work, (PILL_SIZE_PX, PILL_SIZE_PX));
-                                let backdrop = capture_screen_rect(rect, scale);
-                                let gd = backdrop.as_ref().map(|b| choose_glass_dark(b.levels, dark())).unwrap_or_else(dark);
-                                c.bubble.last_cursor.set((cx, cy));
-                                c.bubble.bounds.set(Some(rect));
-                                c.bubble.backdrop.set(backdrop);
-                                c.bubble.glass_dark.set(gd);
-                                c.hook_shared.set_bubble_rect(rect.to_physical(scale));
-                                c.hook_shared.set_bubble_open(true);
-                                c.bubble.open.set(true);}}},
+                                let g = c.bubble_gen.fetch_add(1, Ordering::AcqRel) + 1;
+                                let bub_gen = c.bubble_gen.clone();
+                                let tx = c.tx.clone();
+                                thread::spawn(move || {
+                                    let Some(fact) = extract_drag_selection(pt, text_cursor) else { return; };
+                                    if fact.text.trim().is_empty() || bub_gen.load(Ordering::Acquire) != g { return; }
+                                    let (work, scale) = monitor_layout_at(pt);
+                                    let cx = (pt.x as f32 / scale).round() as i32;
+                                    let cy = (pt.y as f32 / scale).round() as i32;
+                                    let rect = compute_popup_rect(None, (cx, cy), work, (PILL_SIZE_PX, PILL_SIZE_PX));
+                                    let backdrop = capture_screen_rect(rect, scale);
+                                    if bub_gen.load(Ordering::Acquire) != g { return; }
+                                    let _ = tx.send(UiEvent::BubbleReady { gen: g, fact, work, scale, rect, backdrop });});}}},
                     UiEvent::OllamaResult { gen, res } => {
                         if gen != c.ollama_gen.load(Ordering::Acquire) { continue; }
                         c.ollama_busy.set(false);
