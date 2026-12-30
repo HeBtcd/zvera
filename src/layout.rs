@@ -2,6 +2,14 @@ const GAP: i32 = 8;
 pub const POPUP_SHADOW_INSET: i32 = 44;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhysicalBounds {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bounds {
     pub left: i32,
     pub top: i32,
@@ -22,6 +30,15 @@ impl Bounds {
     #[allow(dead_code)]
     pub fn shrink(self, i: i32) -> Self {
         self.expand(-i)
+    }
+    pub fn to_physical(self, scale: f32) -> PhysicalBounds {
+        let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        PhysicalBounds {
+            left: (self.left as f32 * s).round() as i32,
+            top: (self.top as f32 * s).round() as i32,
+            right: (self.right as f32 * s).round() as i32,
+            bottom: (self.bottom as f32 * s).round() as i32,
+        }
     }
 }
 
@@ -70,5 +87,20 @@ mod tests {
         let cur = Bounds { left: 200, top: 100, right: 600, bottom: 196 };
         assert_eq!(grow_height_downward(cur, 80, work), cur);
         assert_eq!(grow_height_downward(cur, 150, work).bottom, 250);
+    }
+
+    #[test]
+    fn converts_logical_bounds_to_physical() {
+        let b = Bounds { left: 100, top: 201, right: 520, bottom: 300 };
+        assert_eq!(
+            b.to_physical(1.5),
+            PhysicalBounds { left: 150, top: 302, right: 780, bottom: 450 }
+        );
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                b.to_physical(bad),
+                PhysicalBounds { left: 100, top: 201, right: 520, bottom: 300 }
+            );
+        }
     }
 }

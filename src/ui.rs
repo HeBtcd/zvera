@@ -741,8 +741,9 @@ impl AppCtx {
     fn hide_bubble(&self) {
         self.bubble.open.set(false);
         self.hook_shared.set_bubble_open(false);}
-    fn start_translation(&self, text: String, context: String, mode: TranslateMode, work: Bounds, _scale: f32, anchor: Option<Bounds>, cursor: (i32, i32), backdrop: Option<CapturedBackdrop>) {
+    fn start_translation(&self, text: String, context: String, mode: TranslateMode, work: Bounds, scale: f32, anchor: Option<Bounds>, cursor: (i32, i32), backdrop: Option<CapturedBackdrop>) {
         self.hide_bubble();
+        self.scale_bits.store(scale.to_bits(), Ordering::Release);
         let cfg = self.live_cfg.get_untracked();
         let max_w = cfg.max_width;
         let max_h = cfg.max_height;
@@ -758,7 +759,7 @@ impl AppCtx {
         self.popup.backdrop.set(backdrop);
         self.popup.bounds.set(Some(rect));
         self.popup.starred.set(contains_word(&self.vocab_entries.get_untracked(), &text));
-        self.hook_shared.set_popup_rect(rect.left, rect.top, rect.right, rect.bottom);
+        self.hook_shared.set_popup_rect(rect.to_physical(scale));
         self.hook_shared.popup_open.store(true, Ordering::Release);
         self.popup.open.set(true);
         let g = self.active_gen.fetch_add(1, Ordering::AcqRel) + 1;
@@ -1025,9 +1026,10 @@ pub fn App() -> impl IntoElement {
                                     let work = *c.work_area.lock().unwrap_or_else(|e| e.into_inner());
                                     let next = grow_height_downward(cur, est, work);
                                     if next != cur {
+                                        let scale = f32::from_bits(c.scale_bits.load(Ordering::Acquire));
                                         c.popup.bounds.set(Some(next));
                                         c.popup.target_h.set(next.height() as f32);
-                                        c.hook_shared.set_popup_rect(next.left, next.top, next.right, next.bottom);}}}}
+                                        c.hook_shared.set_popup_rect(next.to_physical(scale));}}}}
                         TranslateEvent::Done { gen } => {
                             if gen == c.active_gen.load(Ordering::Acquire) {
                                 c.popup.status.set(PopupStatus::Done);
@@ -1037,9 +1039,10 @@ pub fn App() -> impl IntoElement {
                                     let work = *c.work_area.lock().unwrap_or_else(|e| e.into_inner());
                                     let next = grow_height_downward(cur, est, work);
                                     if next != cur {
+                                        let scale = f32::from_bits(c.scale_bits.load(Ordering::Acquire));
                                         c.popup.bounds.set(Some(next));
                                         c.popup.target_h.set(next.height() as f32);
-                                        c.hook_shared.set_popup_rect(next.left, next.top, next.right, next.bottom);}}}}
+                                        c.hook_shared.set_popup_rect(next.to_physical(scale));}}}}
                         TranslateEvent::Error { gen, message } => {
                             if gen == c.active_gen.load(Ordering::Acquire) {
                                 c.popup.result.set(single_line(&message));
@@ -1221,7 +1224,7 @@ pub fn App() -> impl IntoElement {
                                 c.bubble.bounds.set(Some(rect));
                                 c.bubble.backdrop.set(backdrop);
                                 c.bubble.glass_dark.set(gd);
-                                c.hook_shared.set_bubble_rect(rect.left, rect.top, rect.right, rect.bottom);
+                                c.hook_shared.set_bubble_rect(rect.to_physical(scale));
                                 c.hook_shared.set_bubble_open(true);
                                 c.bubble.open.set(true);}}},
                     UiEvent::OllamaResult { gen, res } => {

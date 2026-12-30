@@ -1,3 +1,4 @@
+use crate::layout::PhysicalBounds;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -66,8 +67,8 @@ pub struct HookShared {
 }
 
 impl HookShared {
-    pub fn set_popup_rect(&self, l: i32, t: i32, r: i32, b: i32) {
-        self.popup_rect.set(l, t, r, b);
+    pub fn set_popup_rect(&self, rect: PhysicalBounds) {
+        self.popup_rect.set(rect.left, rect.top, rect.right, rect.bottom);
     }
     pub fn contains_point(&self, pt: POINT) -> bool {
         self.popup_rect.contains(pt)
@@ -75,8 +76,8 @@ impl HookShared {
     pub fn set_bubble_open(&self, open: bool) {
         self.bubble_open.store(open, Ordering::Release);
     }
-    pub fn set_bubble_rect(&self, l: i32, t: i32, r: i32, b: i32) {
-        self.bubble_rect.set(l, t, r, b);
+    pub fn set_bubble_rect(&self, rect: PhysicalBounds) {
+        self.bubble_rect.set(rect.left, rect.top, rect.right, rect.bottom);
     }
     pub fn contains_bubble_point(&self, pt: POINT) -> bool {
         self.bubble_rect.contains(pt)
@@ -255,7 +256,7 @@ mod tests {
     fn tracks_bubble_open_and_hit_rect() {
         let s = HookShared::default();
         s.set_bubble_open(true);
-        s.set_bubble_rect(100, 200, 140, 240);
+        s.set_bubble_rect(PhysicalBounds { left: 100, top: 200, right: 140, bottom: 240 });
         assert!(s.contains_bubble_point(POINT { x: 120, y: 220 }));
         assert!(!s.contains_bubble_point(POINT { x: 99, y: 220 }));
         s.set_bubble_open(false);
