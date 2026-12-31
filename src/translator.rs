@@ -180,6 +180,84 @@ fn target_sig(cfg: &Config, mode: TranslateMode) -> String {
     match cfg.provider {
         Provider::Openai => format!("{}:{}", cfg.openai.endpoint, cfg.openai.model),
         Provider::Http => cfg.http.url.clone(),}}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RewriteTone {
+    Concise,
+    Natural,
+    Formal,
+}
+
+impl RewriteTone {
+    pub fn next(self) -> Self {
+        match self {
+            RewriteTone::Concise => RewriteTone::Natural,
+            RewriteTone::Natural => RewriteTone::Formal,
+            RewriteTone::Formal => RewriteTone::Concise,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RewriteTone::Concise => "Concise",
+            RewriteTone::Natural => "Natural",
+            RewriteTone::Formal => "Formal",
+        }
+    }
+
+    fn system_prompt(self) -> &'static str {
+        match self {
+            RewriteTone::Concise => REWRITE_SYSTEM_PROMPT,
+            RewriteTone::Natural => {
+                "Natural native English rewriter. Convert Chinese or polish English into warm, natural everyday English. Output only the final text with no quotes or notes."
+            }
+            RewriteTone::Formal => {
+                "Formal professional English rewriter. Convert Chinese or polish English into clear, polished formal English. Output only the final text with no quotes or notes."
+            }
+        }
+    }
+}
+
+pub fn run_rewrite_with_tone(
+    cfg: &Config,
+    text: &str,
+    tone: RewriteTone,
+    my_gen: u64,
+    active_gen: &Arc<AtomicU64>,
+    mut emit: impl FnMut(TranslateEvent),
+) {
+    if !has_configured_llm(cfg) {
+        emit(TranslateEvent::Error {
+            gen: my_gen,
+            message: "Rewrite requires an API key or local model (Settings -> Engine)".to_string(),
+        });
+        return;
+    }
+    let result = match cfg.provider {
+        Provider::Openai => translate_openai_target(
+            &cfg.openai.endpoint,
+            &cfg.resolved_api_key(),
+            &cfg.openai.model,
+            tone.system_prompt(),
+            cfg.openai.temperature,
+            384,
+            &cfg.proxy,
+            text,
+            "",
+            my_gen,
+            active_gen,
+            &mut emit,
+        ),
+        Provider::Http => translate_http(cfg, text, "", my_gen, active_gen, &mut emit),
+    };
+    if is_stale(my_gen, active_gen) {
+        return;
+    }
+    match result {
+        Ok(()) => emit(TranslateEvent::Done { gen: my_gen }),
+        Err(message) => emit(TranslateEvent::Error { gen: my_gen, message }),
+    }
+}
+
 pub fn run_translation(
     cfg: &Config, text: &str, context: &str, my_gen: u64, active_gen: &Arc<AtomicU64>, emit: impl FnMut(TranslateEvent),
 ) {
@@ -216,6 +294,20 @@ pub fn run_translation_with_mode(
             active_gen,
             &mut wrapped,)
     } else if !has_configured_llm(cfg) {
+        if mode == TranslateMode::Rewrite {
+            emit(TranslateEvent::Error {
+                gen: my_gen,
+                message: "Rewrite requires an API key or local model (Settings -> Engine)".to_string(),
+            });
+            return;
+        }
+        if mode == TranslateMode::Deep {
+            emit(TranslateEvent::Error {
+                gen: my_gen,
+                message: "Deep translation requires an API key or local model (Settings -> Engine)".to_string(),
+            });
+            return;
+        }
         translate_free_gtx(text, &cfg.proxy, my_gen, active_gen, &mut wrapped).map(|_| ())
     } else {
         match cfg.provider {
@@ -378,13 +470,154 @@ struct AgentCache {
     local: Option<ureq::Agent>,
     remote: Option<(Option<String>, ureq::Agent)>,}
 static AGENT_CACHE: OnceLock<Mutex<AgentCache>> = OnceLock::new();
-fn resolve_proxy(explicit: &str) -> Option<String> {
+fn url_scheme_and_host(url: &str) -> (String, String) {
+    let (scheme, rest) = url
+        .split_once("://")
+        .map(|(s, r)| (s.to_ascii_lowercase(), r))
+        .unwrap_or(("http".to_string(), url));
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let hp = auth.rsplit_once('@').map(|(_, x)| x).unwrap_or(auth);
+    let host = if let Some(r) = hp.strip_prefix('[') {
+        r.split(']').next().unwrap_or(r)
+    } else {
+        hp.split(':').next().unwrap_or(hp)
+    };
+    (scheme, host.to_ascii_lowercase())
+}
+
+fn proxy_override_matches(entry: &str, host: &str) -> bool {
+    let pat = entry.trim().to_ascii_lowercase();
+    if pat.is_empty() {
+        return false;
+    }
+    if pat == "<local>" {
+        return !host.contains('.') || matches!(host, "localhost" | "127.0.0.1" | "::1");
+    }
+    if let Some(suffix) = pat.strip_prefix('*') {
+        return host.ends_with(suffix);
+    }
+    if let Some(prefix) = pat.strip_suffix('*') {
+        return host.starts_with(prefix);
+    }
+    host == pat
+}
+
+pub fn parse_windows_proxy_server(server: &str, override_list: &str, target_url: &str) -> Option<String> {
+    let raw = server.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let (scheme, host) = url_scheme_and_host(target_url);
+    if override_list.split(';').any(|e| proxy_override_matches(e, &host)) {
+        return None;
+    }
+    let selected = if raw.contains('=') {
+        let (mut exact, mut http, mut socks) = (None, None, None);
+        for pair in raw.split(';') {
+            let Some((k, v)) = pair.split_once('=') else { continue };
+            let (k, v) = (k.trim().to_ascii_lowercase(), v.trim());
+            if v.is_empty() {
+                continue;
+            }
+            if k == scheme {
+                exact = Some(v.to_string());
+            } else if k == "http" {
+                http = Some(v.to_string());
+            } else if k == "socks" {
+                socks = Some(if v.contains("://") { v.to_string() } else { format!("socks5://{v}") });
+            }
+        }
+        exact.or(http).or(socks)?
+    } else {
+        raw.to_string()
+    };
+    let trimmed = selected.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(if trimmed.contains("://") { trimmed.to_string() } else { format!("http://{trimmed}") })
+}
+
+fn reg_query_sz(hkey: windows::Win32::System::Registry::HKEY, name: &windows::core::PCWSTR) -> Option<String> {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegQueryValueExW, REG_SZ, REG_VALUE_TYPE};
+    unsafe {
+        let (mut ty, mut len) = (REG_VALUE_TYPE(0), 0u32);
+        if RegQueryValueExW(hkey, *name, None, Some(&mut ty), None, Some(&mut len)) != ERROR_SUCCESS
+            || ty != REG_SZ
+            || len < 2
+        {
+            return None;
+        }
+        let mut buf = vec![0u16; (len as usize).div_ceil(2)];
+        if RegQueryValueExW(
+            hkey,
+            *name,
+            None,
+            Some(&mut ty),
+            Some(buf.as_mut_ptr() as *mut u8),
+            Some(&mut len),
+        ) != ERROR_SUCCESS
+        {
+            return None;
+        }
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..end]))
+    }
+}
+
+fn windows_system_proxy(target_url: &str) -> Option<String> {
+    use windows::core::w;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        REG_DWORD, REG_VALUE_TYPE,
+    };
+    unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"),
+            None,
+            KEY_READ,
+            &mut hkey,
+        ) != ERROR_SUCCESS
+        {
+            return None;
+        }
+        let mut enabled = 0u32;
+        let mut len = std::mem::size_of::<u32>() as u32;
+        let mut ty = REG_VALUE_TYPE(0);
+        let ok = RegQueryValueExW(
+            hkey,
+            w!("ProxyEnable"),
+            None,
+            Some(&mut ty),
+            Some(&mut enabled as *mut u32 as *mut u8),
+            Some(&mut len),
+        ) == ERROR_SUCCESS
+            && ty == REG_DWORD
+            && enabled != 0;
+        let res = if ok {
+            let server = reg_query_sz(hkey, &w!("ProxyServer")).unwrap_or_default();
+            let overrides = reg_query_sz(hkey, &w!("ProxyOverride")).unwrap_or_default();
+            parse_windows_proxy_server(&server, &overrides, target_url)
+        } else {
+            None
+        };
+        let _ = RegCloseKey(hkey);
+        res
+    }
+}
+
+fn resolve_proxy(explicit: &str, target_url: &str) -> Option<String> {
     let t = explicit.trim();
     if !t.is_empty() {
         return Some(t.to_string());}
     ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY"]
         .into_iter()
-        .find_map(|k| env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()))}
+        .find_map(|k| env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()))
+        .or_else(|| windows_system_proxy(target_url))}
 fn new_agent(proxy_url: Option<&str>) -> Result<ureq::Agent, String> {
     let mut b = ureq::AgentBuilder::new()
         .try_proxy_from_env(false)
@@ -405,7 +638,7 @@ fn build_agent(url: &str, explicit_proxy: &str) -> Result<ureq::Agent, String> {
         let a = new_agent(None)?;
         cache.local = Some(a.clone());
         return Ok(a);}
-    let proxy = resolve_proxy(explicit_proxy);
+    let proxy = resolve_proxy(explicit_proxy, url);
     if let Some((cp, a)) = &cache.remote {
         if cp == &proxy {
             return Ok(a.clone());}}
@@ -568,7 +801,116 @@ mod tests {
     fn rewrite_mode_and_prompt_stay_distinct() {
         assert_ne!(TranslateMode::Rewrite, TranslateMode::Standard);
         assert!(REWRITE_SYSTEM_PROMPT.contains("X/GitHub/Slack"));
-        assert_ne!(classify_query("hello"), TranslateMode::Rewrite);}
+        assert_ne!(classify_query("hello"), TranslateMode::Rewrite);
+        assert_eq!(RewriteTone::Concise.next(), RewriteTone::Natural);
+        assert_eq!(RewriteTone::Natural.next(), RewriteTone::Formal);
+        assert_eq!(RewriteTone::Formal.next(), RewriteTone::Concise);
+        let prev = env::var_os("OPENAI_API_KEY");
+        env::remove_var("OPENAI_API_KEY");
+        let mut cfg = Config::default();
+        cfg.openai.api_key.clear();
+        let active = Arc::new(AtomicU64::new(1));
+        let mut errs = 0usize;
+        run_rewrite_with_tone(&cfg, "hello", RewriteTone::Formal, 1, &active, |ev| {
+            if matches!(ev, TranslateEvent::Error { .. }) {
+                errs += 1;
+            }
+        });
+        assert_eq!(errs, 1);
+        if let Some(v) = prev {
+            env::set_var("OPENAI_API_KEY", v);
+        }
+    }
+    #[test]
+    fn rewrite_and_deep_without_llm_error_instead_of_gtx() {
+        let prev = env::var_os("OPENAI_API_KEY");
+        env::remove_var("OPENAI_API_KEY");
+        let mut cfg = Config::default();
+        cfg.openai.api_key.clear();
+        let active = Arc::new(AtomicU64::new(1));
+
+        let (mut rw_deltas, mut rw_errs) = (0usize, Vec::new());
+        run_translation_with_mode(
+            &cfg,
+            "Please polish this sentence.",
+            "",
+            TranslateMode::Rewrite,
+            1,
+            &active,
+            |ev| match ev {
+                TranslateEvent::Delta { .. } => rw_deltas += 1,
+                TranslateEvent::Error { message, .. } => rw_errs.push(message),
+                TranslateEvent::Done { .. } => {}
+            },
+        );
+        assert_eq!(rw_deltas, 0);
+        assert_eq!(rw_errs.len(), 1);
+        assert!(rw_errs[0].contains("API key") && rw_errs[0].contains("local model"));
+
+        let (mut dp_deltas, mut dp_errs) = (0usize, Vec::new());
+        run_translation_with_mode(
+            &cfg,
+            "Deep nuance test.",
+            "",
+            TranslateMode::Deep,
+            1,
+            &active,
+            |ev| match ev {
+                TranslateEvent::Delta { .. } => dp_deltas += 1,
+                TranslateEvent::Error { message, .. } => dp_errs.push(message),
+                TranslateEvent::Done { .. } => {}
+            },
+        );
+        assert_eq!(dp_deltas, 0);
+        assert_eq!(dp_errs.len(), 1);
+        assert!(dp_errs[0].contains("API key") && dp_errs[0].contains("local model"));
+
+        if let Some(v) = prev {
+            env::set_var("OPENAI_API_KEY", v);
+        }
+    }
+
+    #[test]
+    fn parses_windows_proxy_server_and_overrides() {
+        assert_eq!(
+            parse_windows_proxy_server("127.0.0.1:7890", "", "https://translate.googleapis.com/a"),
+            Some("http://127.0.0.1:7890".to_string())
+        );
+        assert_eq!(
+            parse_windows_proxy_server(
+                "http=127.0.0.1:7890;https=127.0.0.1:7891",
+                "",
+                "https://translate.googleapis.com/a"
+            ),
+            Some("http://127.0.0.1:7891".to_string())
+        );
+        assert_eq!(
+            parse_windows_proxy_server(
+                "http=127.0.0.1:7890;https=127.0.0.1:7891",
+                "",
+                "http://example.com/a"
+            ),
+            Some("http://127.0.0.1:7890".to_string())
+        );
+        assert_eq!(
+            parse_windows_proxy_server("socks=127.0.0.1:1080", "", "https://example.com"),
+            Some("socks5://127.0.0.1:1080".to_string())
+        );
+        assert_eq!(
+            parse_windows_proxy_server("127.0.0.1:7890", "<local>", "http://intranet/api"),
+            None
+        );
+        assert_eq!(
+            parse_windows_proxy_server("127.0.0.1:7890", "*.corp.local", "https://api.corp.local/v1"),
+            None
+        );
+        assert_eq!(
+            parse_windows_proxy_server("127.0.0.1:7890", "*.corp.local", "https://api.deepseek.com/v1"),
+            Some("http://127.0.0.1:7890".to_string())
+        );
+        assert_eq!(parse_windows_proxy_server("", "", "https://example.com"), None);
+    }
+
     #[test]
     fn discovers_openai_models_and_humanizes_errors() {
         assert_eq!(

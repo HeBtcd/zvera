@@ -184,18 +184,32 @@ pub fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+pub fn app_data_dir() -> PathBuf {
+    env::var_os("LOCALAPPDATA")
+        .filter(|d| !d.is_empty())
+        .map(|d| PathBuf::from(d).join("zvera"))
+        .unwrap_or_else(exe_dir)
+}
+
 pub fn default_config_path() -> PathBuf {
     let beside = exe_dir().join("config.toml");
     if beside.exists() {
         return beside;
     }
     let cwd = PathBuf::from("config.toml");
-    if cwd.exists() { cwd } else { beside }
+    if cwd.exists() {
+        return cwd;
+    }
+    app_data_dir().join("config.toml")
 }
 
 pub fn ensure_default_config() -> Result<PathBuf, String> {
     let path = default_config_path();
     if !path.exists() {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Cannot create config dir {}: {e}", parent.display()))?;
+        }
         fs::write(&path, DEFAULT_CONFIG_TEMPLATE)
             .map_err(|e| format!("Cannot write config {}: {e}", path.display()))?;
     }
@@ -211,6 +225,10 @@ pub fn load_config(path: &Path) -> Result<Config, String> {
 
 pub fn save_config(path: &Path, cfg: &Config) -> Result<(), String> {
     cfg.validate()?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Cannot create config dir {}: {e}", parent.display()))?;
+    }
     let raw = toml::to_string_pretty(cfg).map_err(|e| format!("Serialize failed: {e}"))?;
     fs::write(path, raw).map_err(|e| format!("Cannot save config {}: {e}", path.display()))
 }
@@ -256,11 +274,6 @@ impl Config {
             Provider::Openai => !is_local_url(&self.openai.endpoint) && self.resolved_api_key().is_empty(),
             Provider::Http => self.http.url.trim().is_empty(),
         }
-    }
-
-    #[allow(dead_code)]
-    pub fn needs_onboarding(&self) -> bool {
-        !self.onboarding_done && self.needs_setup()
     }
 
     pub fn resolved_api_key(&self) -> String {
@@ -358,6 +371,8 @@ fn canonical_key(u: &str) -> Option<String> {
         "BACKQUOTE" | "`" => Some("`"),
         "SLASH" | "/" => Some("/"),
         "SEMICOLON" | ";" => Some(";"),
+        "PRINTSCREEN" | "PRTSC" | "SNAPSHOT" => Some("PrintScreen"),
+        "INSERT" | "INS" => Some("Insert"),
         _ => None,
     }
     .map(str::to_string)
@@ -372,6 +387,12 @@ mod tests {
         assert_eq!(normalize_hotkey("alt+q").unwrap(), "Alt+Q");
         assert_eq!(normalize_hotkey("shift+control+f9").unwrap(), "Ctrl+Shift+F9");
         assert_eq!(normalize_hotkey("Win+Space").unwrap(), "Win+Space");
+        assert_eq!(normalize_hotkey("Ctrl+Alt+Shift+Space"), Ok("Ctrl+Alt+Shift+Space".to_string()));
+        assert_eq!(normalize_hotkey("Ctrl+PrintScreen").unwrap(), "Ctrl+PrintScreen");
+        assert_eq!(normalize_hotkey("alt+snapshot").unwrap(), "Alt+PrintScreen");
+        assert_eq!(normalize_hotkey("shift+prtsc").unwrap(), "Shift+PrintScreen");
+        assert_eq!(normalize_hotkey("ctrl+ins").unwrap(), "Ctrl+Insert");
+        assert!(normalize_hotkey("Ctrl+Alt+Shift+ ").is_err());
         for bad in ["Q", "Alt+", "Alt+A+B", "Alt+UnknownKey"] {
             assert!(normalize_hotkey(bad).is_err());
         }
@@ -422,10 +443,9 @@ mod tests {
         let prev = env::var_os("OPENAI_API_KEY");
         env::remove_var("OPENAI_API_KEY");
         let mut cfg = Config::default();
-        assert!(cfg.needs_onboarding());
-        cfg.onboarding_done = true;
-        assert!(!cfg.needs_onboarding());
+        assert!(cfg.needs_setup());
         cfg.openai.api_key = "main".to_string();
+        assert!(!cfg.needs_setup());
         cfg.deep_endpoint = "https://api.deepseek.com/v1/chat/completions".to_string();
         assert_eq!(cfg.resolved_deep_api_key(), "main");
         cfg.deep_api_key = "deep".to_string();
@@ -436,5 +456,20 @@ mod tests {
         if let Some(v) = prev {
             env::set_var("OPENAI_API_KEY", v);
         }
+    }
+
+    #[test]
+    fn app_data_dir_and_nested_save() {
+        let dir = app_data_dir();
+        assert!(dir.ends_with("zvera") || dir == exe_dir());
+        let nested = env::temp_dir()
+            .join(format!("zv_cfg_test_{}", std::process::id()))
+            .join("sub")
+            .join("config.toml");
+        let _ = fs::remove_dir_all(nested.parent().unwrap().parent().unwrap());
+        save_config(&nested, &Config::default()).unwrap();
+        assert!(nested.exists());
+        assert!(load_config(&nested).is_ok());
+        let _ = fs::remove_dir_all(nested.parent().unwrap().parent().unwrap());
     }
 }

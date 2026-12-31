@@ -1,4 +1,4 @@
-use crate::config::exe_dir;
+use crate::config::{app_data_dir, exe_dir};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,12 @@ pub struct VocabEntry {
 }
 
 pub fn default_vocab_path() -> PathBuf {
-    exe_dir().join("vocab.jsonl")
+    let beside = exe_dir().join("vocab.jsonl");
+    if beside.exists() {
+        beside
+    } else {
+        app_data_dir().join("vocab.jsonl")
+    }
 }
 
 pub fn load_vocab(path: &Path) -> Vec<VocabEntry> {
@@ -122,5 +127,17 @@ mod tests {
         assert!(remove_vocab_entry(&p, "ALPHA").unwrap().is_empty());
         let _ = fs::remove_file(&p);
         let _ = fs::remove_file(&tsv);
+    }
+
+    #[test]
+    fn vocab_nested_parent_save() {
+        let seq = SAVE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("zv_vocab_nested_{}_{seq}", std::process::id()));
+        let p = root.join("nested").join("vocab.jsonl");
+        let _ = fs::remove_dir_all(&root);
+        let entries = save_vocab_entry(&p, "hello", "你好", "").unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(p.exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }
