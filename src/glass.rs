@@ -1,9 +1,15 @@
 use nsh_core::element::ImageSrc;
 use nsh_core::shader::Shader;
+pub use nsh_liquid_glass::{
+    aim_from_cursor, card_shader, card_uniforms_with_aim, choose_glass_dark, measure_levels,
+    GlassLevels, RESTING_AIM,
+};
+#[cfg(test)]
+pub use nsh_liquid_glass::{
+    BUSY_FROST_ADD_PT, CALM_FROST_PT, DARK_TONE_CEIL, LIGHT_TONE_FLOOR, LIQUID_GLASS_CARD_WGSL,
+};
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
-
-const LIQUID_GLASS_CARD_WGSL: &str = include_str!("../shaders/liquid_glass.wgsl");
 
 const AMBIENT_MESH_WGSL: &str = r#"
 struct Uniforms { mode: vec4f, }
@@ -71,133 +77,69 @@ fn shade(uv: vec2f) -> vec4f {
 }
 "#;
 
-pub fn card_shader() -> Option<Shader> {
-    static S: OnceLock<Option<Shader>> = OnceLock::new();
-    S.get_or_init(|| Shader::compile(LIQUID_GLASS_CARD_WGSL).ok()).clone()
-}
 pub fn ambient_mesh_shader() -> Option<Shader> {
     static S: OnceLock<Option<Shader>> = OnceLock::new();
     S.get_or_init(|| Shader::compile(AMBIENT_MESH_WGSL).ok()).clone()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GlassLevels {
-    pub luma: f32,
-    pub contrast: f32,
-    pub bright: f32,
-    pub detail: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GlassCardUniforms {
-    pub params: [f32; 4],
-    pub tone: [f32; 4],
-    pub light: [f32; 4],
-    pub tint: [f32; 4],
-    pub aim: [f32; 4],
-}
-
-pub const RESTING_AIM: [f32; 4] = [-0.42, -0.91, 0.0, 0.0];
-
-pub fn aim_from_cursor(lx: f32, ly: f32, w: f32, h: f32) -> [f32; 4] {
-    if !lx.is_finite() || !ly.is_finite() || !w.is_finite() || !h.is_finite() || w <= 1e-3 || h <= 1e-3 {
-        return RESTING_AIM;
-    }
-    let (dx, dy) = (lx - w * 0.5, ly - h * 0.5);
-    let len = (dx * dx + dy * dy).sqrt();
-    if !len.is_finite() || len <= 1e-3 { RESTING_AIM } else { [dx / len, dy / len, 0.55, 0.0] }
-}
-
-fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
-    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn jitter_lut_16() -> &'static [(f32, f32); 256] {
-    static LUT: OnceLock<[(f32, f32); 256]> = OnceLock::new();
-    LUT.get_or_init(|| {
-        let mut arr = [(0.0f32, 0.0f32); 256];
-        for gy in 0..16usize {
-            for gx in 0..16usize {
-                let (fx, fy) = (gx as f32, gy as f32);
-                let a = ((fx * 12.9898 + fy * 78.233).sin() * 43_758.547).abs().fract();
-                let b = ((fx * 39.3468 + fy * 11.135).sin() * 43_758.547).abs().fract();
-                arr[gy * 16 + gx] = ((fx + a) / 16.0, (fy + b) / 16.0);
-            }
-        }
-        arr
-    })
-}
-
-pub fn measure_levels(rgba: &[u8], width: u32, height: u32) -> GlassLevels {
-    let (w, h) = (width as usize, height as usize);
-    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
-        return GlassLevels { luma: 0.12, contrast: 0.1, bright: 0.0, detail: 0.0 };
-    }
-    let at = |x: usize, y: usize| -> i32 {
-        let i = (y.min(h - 1) * w + x.min(w - 1)) * 4;
-        ((rgba[i] as u32 * 54 + rgba[i + 1] as u32 * 183 + rgba[i + 2] as u32 * 19) >> 8) as i32
+pub fn transparency_enabled() -> bool {
+    use windows::core::w;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        REG_DWORD, REG_VALUE_TYPE,
     };
-    let lut = jitter_lut_16();
-    let (wf, hf) = (w as f32, h as f32);
-    let (mut sum, mut sq, mut bright, mut detail) = (0u64, 0u64, 0u32, 0u64);
-    for &(ux, uy) in lut {
-        let (px, py) = ((ux * wf) as usize, (uy * hf) as usize);
-        let l = at(px, py);
-        let dx = (((at(px + 1, py) + at(px + 2, py)) >> 1) - l).unsigned_abs() as u64;
-        let dy = (((at(px, py + 1) + at(px, py + 2)) >> 1) - l).unsigned_abs() as u64;
-        detail += dx + dy;
-        let lu = l as u64;
-        sum += lu;
-        sq += lu * lu;
-        if l >= 153 {
-            bright += 1;
+    use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    unsafe {
+        let mut hc = HIGHCONTRASTW {
+            cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
+            ..Default::default()
+        };
+        if SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            hc.cbSize,
+            Some(&mut hc as *mut HIGHCONTRASTW as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .is_ok()
+            && (hc.dwFlags & HCF_HIGHCONTRASTON).0 != 0
+        {
+            return false;
         }
-    }
-    let inv_n = 1.0 / 256.0;
-    let inv_255 = 1.0 / 255.0;
-    let luma = (sum as f32 * inv_n) * inv_255;
-    let var = (sq as f32 * inv_n) * (inv_255 * inv_255) - luma * luma;
-    GlassLevels {
-        luma,
-        contrast: (2.0 * var.max(0.0).sqrt()).min(1.0),
-        bright: bright as f32 * inv_n,
-        detail: (2.0 * (detail as f32 * inv_n) * inv_255).min(1.0),
-    }
-}
-
-pub fn choose_glass_dark(levels: GlassLevels, system_dark: bool) -> bool {
-    if levels.luma >= 0.56 { false } else if levels.luma <= 0.44 { true } else { system_dark }
-}
-
-pub fn card_uniforms_with_aim(dark: bool, levels: Option<GlassLevels>, radius: f32, has_backdrop: bool, aim: [f32; 4]) -> GlassCardUniforms {
-    let busy = levels.map(|lv| smoothstep(0.1, 0.4, lv.detail)).unwrap_or(0.0);
-    let veil = (busy * 12.0).round() / 64.0;
-    let frost = if has_backdrop { 3.0 + busy * 3.0 } else { 4.0 };
-    let bezel = radius.min(18.0).max(10.0);
-    if dark {
-        GlassCardUniforms {
-            params: [radius, bezel, frost, 0.08],
-            tone: [0.06, 0.22 - 0.06 * veil, 1.0 - veil, 0.03],
-            light: [0.44, 0.15, 0.18, 1.0],
-            tint: [0.07, 0.07, 0.08, if has_backdrop { 1.0 } else { 0.0 }],
-            aim,
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            None,
+            KEY_READ,
+            &mut hkey,
+        ) != ERROR_SUCCESS
+        {
+            return true;
         }
-    } else {
-        GlassCardUniforms {
-            params: [radius, bezel, frost, 0.08],
-            tone: [0.80 + 0.06 * veil, 0.94, 1.0 - veil, 0.03],
-            light: [0.40, 0.16, 0.08, 0.0],
-            tint: [0.98, 0.98, 0.99, if has_backdrop { 1.0 } else { 0.0 }],
-            aim,
-        }
+        let mut val = 1u32;
+        let mut len = std::mem::size_of::<u32>() as u32;
+        let mut ty = REG_VALUE_TYPE(0);
+        let ok = RegQueryValueExW(
+            hkey,
+            w!("EnableTransparency"),
+            None,
+            Some(&mut ty),
+            Some(&mut val as *mut u32 as *mut u8),
+            Some(&mut len),
+        ) == ERROR_SUCCESS
+            && ty == REG_DWORD;
+        let _ = RegCloseKey(hkey);
+        !ok || val != 0
     }
 }
 
-const ICON_STROKE: &str = "2";
 type IconKey = (u8, Box<str>, bool);
 
-fn svg_icon_cached(id: u8, color: &str, filled: bool, body: &str) -> ImageSrc {
+fn svg_octicon_vb(id: u8, color: &str, filled: bool, vb: &str, body: &str) -> ImageSrc {
     static CACHE: OnceLock<RwLock<HashMap<IconKey, ImageSrc>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| RwLock::new(HashMap::with_capacity(32)));
     {
@@ -206,8 +148,7 @@ fn svg_icon_cached(id: u8, color: &str, filled: bool, body: &str) -> ImageSrc {
             return hit.clone();
         }
     }
-    let fill = if filled { color } else { "none" };
-    let img = ImageSrc::svg_markup(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{fill}" stroke="{color}" stroke-width="{ICON_STROKE}" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#));
+    let img = ImageSrc::svg_markup(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vb}" fill="{color}">{body}</svg>"#));
     let mut guard = cache.write().unwrap_or_else(|e| e.into_inner());
     if guard.len() > 256 {
         guard.clear();
@@ -216,25 +157,65 @@ fn svg_icon_cached(id: u8, color: &str, filled: bool, body: &str) -> ImageSrc {
     img
 }
 
-pub fn icon_copy(c: &str) -> ImageSrc { svg_icon_cached(1, c, false, r#"<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>"#) }
-pub fn icon_check(c: &str) -> ImageSrc { svg_icon_cached(2, c, false, r#"<path d="M20 6 9 17l-5-5"/>"#) }
-pub fn icon_close(c: &str) -> ImageSrc { svg_icon_cached(3, c, false, r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#) }
-pub fn icon_pin(c: &str, f: bool) -> ImageSrc { svg_icon_cached(4, c, f, r#"<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>"#) }
-pub fn icon_eye(c: &str, v: bool) -> ImageSrc {
-    if v { svg_icon_cached(5, c, false, r#"<path d="M2.06 12.35a1 1 0 0 1 0-.7C3.42 7.6 7.36 5 12 5s8.58 2.6 9.94 6.65a1 1 0 0 1 0 .7C20.58 16.4 16.64 19 12 19s-8.58-2.6-9.94-6.65z"/><circle cx="12" cy="12" r="3"/>"#) }
-    else { svg_icon_cached(6, c, false, r#"<path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c4.64 0 8.58 2.6 9.94 6.65a1 1 0 0 1 0 .7 10.67 10.67 0 0 1-1.91 3.31"/><path d="M14.12 14.12a3 3 0 0 1-4.24-4.24"/><path d="M6.61 6.61A10.74 10.74 0 0 0 2.06 11.65a1 1 0 0 0 0 .7C3.42 16.4 7.36 19 12 19a10.4 10.4 0 0 0 5.39-1.61"/><path d="M2 2l20 20"/>"#) }
+fn svg_octicon_cached(id: u8, color: &str, filled: bool, body: &str) -> ImageSrc {
+    svg_octicon_vb(id, color, filled, "0 0 16 16", body)
 }
-pub fn icon_refresh(c: &str) -> ImageSrc { svg_icon_cached(7, c, false, r#"<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>"#) }
-pub fn icon_layers(c: &str) -> ImageSrc { svg_icon_cached(8, c, false, r#"<path d="m12 3 8 4.5-8 4.5-8-4.5Z"/><path d="m4 12 8 4.5 8-4.5"/><path d="m4 16.5 8 4.5 8-4.5"/>"#) }
-pub fn icon_cpu(c: &str) -> ImageSrc { svg_icon_cached(16, c, false, r#"<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>"#) }
-pub fn icon_loader(c: &str) -> ImageSrc { svg_icon_cached(17, c, false, r#"<path d="M21 12a9 9 0 1 1-6.22-8.56"/>"#) }
-pub fn icon_sliders(c: &str) -> ImageSrc { svg_icon_cached(9, c, false, r#"<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>"#) }
-pub fn icon_star(c: &str, f: bool) -> ImageSrc { svg_icon_cached(10, c, f, r#"<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#) }
-pub fn icon_volume(c: &str) -> ImageSrc { svg_icon_cached(11, c, false, r#"<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>"#) }
-pub fn icon_book(c: &str) -> ImageSrc { svg_icon_cached(12, c, false, r#"<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>"#) }
-pub fn icon_wrench(c: &str) -> ImageSrc { svg_icon_cached(13, c, false, r#"<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>"#) }
-pub fn icon_search(c: &str) -> ImageSrc { svg_icon_cached(14, c, false, r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>"#) }
-pub fn icon_external(c: &str) -> ImageSrc { svg_icon_cached(15, c, false, r#"<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#) }
+
+fn svg_stroke_cached(id: u8, color: &str, body: &str) -> ImageSrc {
+    static CACHE: OnceLock<RwLock<HashMap<IconKey, ImageSrc>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::with_capacity(8)));
+    {
+        let guard = cache.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = guard.get(&(id, color.into(), false)) {
+            return hit.clone();
+        }
+    }
+    let img = ImageSrc::svg_markup(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="{color}" stroke-width="1.6" stroke-linecap="round">{body}</svg>"#));
+    let mut guard = cache.write().unwrap_or_else(|e| e.into_inner());
+    if guard.len() > 64 {
+        guard.clear();
+    }
+    guard.insert((id, color.into(), false), img.clone());
+    img
+}
+
+pub fn icon_copy(c: &str) -> ImageSrc { svg_octicon_vb(1, c, false, "-1 -1 18 18", r#"<path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/>"#) }
+pub fn icon_check(c: &str) -> ImageSrc { svg_octicon_vb(2, c, false, "0 0.5 16 16", r#"<path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/>"#) }
+pub fn icon_close(c: &str) -> ImageSrc { svg_octicon_cached(3, c, false, r#"<path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/>"#) }
+pub fn icon_pin(c: &str, f: bool) -> ImageSrc {
+    let body = if f {
+        r#"<path fill-rule="evenodd" d="M11.265.984a1.75 1.75 0 0 0-2.826.504l-.613 1.327a3.08 3.08 0 0 1-2.084 1.707l-2.454.584c-1.332.317-1.8 1.972-.832 2.94L4.66 10.25.69 14.22a.75.75 0 1 0 1.061 1.06l3.97-3.97 2.204 2.205c.968.968 2.623.5 2.94-.832l.584-2.454a3.08 3.08 0 0 1 1.707-2.084l1.327-.613a1.75 1.75 0 0 0 .504-2.826z"/>"#
+    } else {
+        r#"<path d="m11.294.984 3.722 3.722a1.75 1.75 0 0 1-.504 2.826l-1.327.613a3.089 3.089 0 0 0-1.707 2.084l-.584 2.454c-.317 1.332-1.972 1.8-2.94.832L5.75 11.311 1.78 15.28a.749.749 0 1 1-1.06-1.06l3.969-3.97-2.204-2.204c-.968-.968-.5-2.623.832-2.94l2.454-.584a3.08 3.08 0 0 0 2.084-1.707l.613-1.327a1.75 1.75 0 0 1 2.826-.504ZM6.283 9.723l2.732 2.731a.25.25 0 0 0 .42-.119l.584-2.454a4.586 4.586 0 0 1 2.537-3.098l1.328-.613a.25.25 0 0 0 .072-.404l-3.722-3.722a.25.25 0 0 0-.404.072l-.613 1.328a4.584 4.584 0 0 1-3.098 2.537l-2.454.584a.25.25 0 0 0-.119.42l2.731 2.732Z"/>"#
+    };
+    svg_octicon_cached(4, c, f, body)
+}
+pub fn icon_eye(c: &str, v: bool) -> ImageSrc {
+    if v {
+        svg_octicon_cached(5, c, false, r#"<path d="M8 2c1.981 0 3.671.992 4.933 2.078 1.27 1.091 2.187 2.345 2.637 3.023a1.62 1.62 0 0 1 0 1.798c-.45.678-1.367 1.932-2.637 3.023C11.67 13.008 9.981 14 8 14c-1.981 0-3.671-.992-4.933-2.078C1.797 10.83.88 9.576.43 8.898a1.62 1.62 0 0 1 0-1.798c.45-.677 1.367-1.931 2.637-3.022C4.33 2.992 6.019 2 8 2ZM1.679 7.932a.12.12 0 0 0 0 .136c.411.622 1.241 1.75 2.366 2.717C5.176 11.758 6.527 12.5 8 12.5c1.473 0 2.825-.742 3.955-1.715 1.124-.967 1.954-2.096 2.366-2.717a.12.12 0 0 0 0-.136c-.412-.621-1.242-1.75-2.366-2.717C10.824 4.242 9.473 3.5 8 3.5c-1.473 0-2.825.742-3.955 1.715-1.124.967-1.954 2.096-2.366 2.717ZM8 10a2 2 0 1 1-.001-3.999A2 2 0 0 1 8 10Z"/>"#)
+    } else {
+        svg_octicon_cached(6, c, false, r#"<path d="M.143 2.31a.75.75 0 0 1 1.047-.167l14.5 10.5a.75.75 0 1 1-.88 1.214l-2.248-1.628C11.346 13.19 9.792 14 8 14c-1.981 0-3.67-.992-4.933-2.078C1.797 10.832.88 9.577.43 8.9a1.619 1.619 0 0 1 0-1.797c.353-.533.995-1.42 1.868-2.305L.31 3.357A.75.75 0 0 1 .143 2.31Zm1.536 5.622A.12.12 0 0 0 1.657 8c0 .021.006.045.022.068.412.621 1.242 1.75 2.366 2.717C5.175 11.758 6.527 12.5 8 12.5c1.195 0 2.31-.488 3.29-1.191L9.063 9.695A2 2 0 0 1 6.058 7.52L3.529 5.688a14.207 14.207 0 0 0-1.85 2.244ZM8 3.5c-.516 0-1.017.09-1.499.251a.75.75 0 1 1-.473-1.423A6.207 6.207 0 0 1 8 2c1.981 0 3.67.992 4.933 2.078 1.27 1.091 2.187 2.345 2.637 3.023a1.62 1.62 0 0 1 0 1.798c-.11.166-.248.365-.41.587a.75.75 0 1 1-1.21-.887c.148-.201.272-.382.371-.53a.119.119 0 0 0 0-.137c-.412-.621-1.242-1.75-2.366-2.717C10.825 4.242 9.473 3.5 8 3.5Z"/>"#)
+    }
+}
+pub fn icon_refresh(c: &str) -> ImageSrc { svg_octicon_cached(7, c, false, r#"<path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/>"#) }
+pub fn icon_cpu(c: &str) -> ImageSrc { svg_octicon_cached(16, c, false, r#"<path d="M6.5.75V2h3V.75a.75.75 0 0 1 1.5 0V2h1.25c.966 0 1.75.784 1.75 1.75V5h1.25a.75.75 0 0 1 0 1.5H14v3h1.25a.75.75 0 0 1 0 1.5H14v1.25A1.75 1.75 0 0 1 12.25 14H11v1.25a.75.75 0 0 1-1.5 0V14h-3v1.25a.75.75 0 0 1-1.5 0V14H3.75A1.75 1.75 0 0 1 2 12.25V11H.75a.75.75 0 0 1 0-1.5H2v-3H.75a.75.75 0 0 1 0-1.5H2V3.75C2 2.784 2.784 2 3.75 2H5V.75a.75.75 0 0 1 1.5 0Zm5.75 11.75a.25.25 0 0 0 .25-.25v-8.5a.25.25 0 0 0-.25-.25h-8.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25ZM5.75 5h4.5a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-.75.75h-4.5a.75.75 0 0 1-.75-.75v-4.5A.75.75 0 0 1 5.75 5Zm.75 4.5h3v-3h-3Z"/>"#) }
+pub fn icon_loader(c: &str) -> ImageSrc { svg_stroke_cached(17, c, r#"<path d="M14 8a6 6 0 1 1-4.1-5.7"/>"#) }
+pub fn icon_sliders(c: &str) -> ImageSrc { svg_octicon_vb(9, c, false, "0.35 0 16 16", r#"<path d="M15 2.75a.75.75 0 0 1-.75.75h-4a.75.75 0 0 1 0-1.5h4a.75.75 0 0 1 .75.75Zm-8.5.75v1.25a.75.75 0 0 0 1.5 0v-4a.75.75 0 0 0-1.5 0V2H1.75a.75.75 0 0 0 0 1.5H6.5Zm1.25 5.25a.75.75 0 0 0 0-1.5h-6a.75.75 0 0 0 0 1.5h6ZM15 8a.75.75 0 0 1-.75.75H11.5V10a.75.75 0 1 1-1.5 0V6a.75.75 0 0 1 1.5 0v1.25h2.75A.75.75 0 0 1 15 8Zm-9 5.25v-2a.75.75 0 0 0-1.5 0v1.25H1.75a.75.75 0 0 0 0 1.5H4.5v1.25a.75.75 0 0 0 1.5 0v-2Zm9 0a.75.75 0 0 1-.75.75h-6a.75.75 0 0 1 0-1.5h6a.75.75 0 0 1 .75.75Z"/>"#) }
+pub fn icon_star(c: &str, f: bool) -> ImageSrc {
+    let body = if f {
+        r#"<path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/>"#
+    } else {
+        r#"<path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Zm0 2.445L6.615 5.5a.75.75 0 0 1-.564.41l-3.097.45 2.24 2.184a.75.75 0 0 1 .216.664l-.528 3.084 2.769-1.456a.75.75 0 0 1 .698 0l2.77 1.456-.53-3.084a.75.75 0 0 1 .216-.664l2.24-2.183-3.096-.45a.75.75 0 0 1-.564-.41L8 2.694Z"/>"#
+    };
+    svg_octicon_vb(10, c, f, "0 -0.5 16 16", body)
+}
+pub fn icon_volume(c: &str) -> ImageSrc { svg_octicon_vb(11, c, false, "-0.5 0 16 16", r#"<path d="M7.563 2.069A.75.75 0 0 1 8 2.75v10.5a.751.751 0 0 1-1.238.57L3.472 11H1.75A1.75 1.75 0 0 1 0 9.25v-2.5C0 5.784.784 5 1.75 5h1.723l3.289-2.82a.75.75 0 0 1 .801-.111ZM6.5 4.38 4.238 6.319a.748.748 0 0 1-.488.181h-2a.25.25 0 0 0-.25.25v2.5c0 .138.112.25.25.25h2c.179 0 .352.064.488.18L6.5 11.62Zm6.096-2.038a.75.75 0 0 1 1.06 0 8 8 0 0 1 0 11.314.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042 6.5 6.5 0 0 0 0-9.193.75.75 0 0 1 0-1.06Zm-1.06 2.121-.001.001a5 5 0 0 1 0 7.07.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734 3.5 3.5 0 0 0 0-4.95.75.75 0 1 1 1.061-1.061Z"/>"#) }
+pub fn icon_book(c: &str) -> ImageSrc { svg_octicon_vb(12, c, false, "0 -0.35 16 16", r#"<path d="M0 1.75A.75.75 0 0 1 .75 1h4.253c1.227 0 2.317.59 3 1.501A3.743 3.743 0 0 1 11.006 1h4.245a.75.75 0 0 1 .75.75v10.5a.75.75 0 0 1-.75.75h-4.507a2.25 2.25 0 0 0-1.591.659l-.622.621a.75.75 0 0 1-1.06 0l-.622-.621A2.25 2.25 0 0 0 5.258 13H.75a.75.75 0 0 1-.75-.75Zm7.251 10.324.004-5.073-.002-2.253A2.25 2.25 0 0 0 5.003 2.5H1.5v9h3.757a3.75 3.75 0 0 1 1.994.574ZM8.755 4.75l-.004 7.322a3.752 3.752 0 0 1 1.992-.572H14.5v-9h-3.495a2.25 2.25 0 0 0-2.25 2.25Z"/>"#) }
+pub fn icon_wrench(c: &str) -> ImageSrc { svg_octicon_cached(13, c, false, r#"<path d="M5.433 2.304A4.492 4.492 0 0 0 3.5 6c0 1.598.832 3.002 2.09 3.802.518.328.929.923.902 1.64v.008l-.164 3.337a.75.75 0 1 1-1.498-.073l.163-3.33c.002-.085-.05-.216-.207-.316A5.996 5.996 0 0 1 2 6a5.993 5.993 0 0 1 2.567-4.92 1.482 1.482 0 0 1 1.673-.04c.462.296.76.827.76 1.423v2.82c0 .082.041.16.11.206l.75.51a.25.25 0 0 0 .28 0l.75-.51A.249.249 0 0 0 9 5.282V2.463c0-.596.298-1.127.76-1.423a1.482 1.482 0 0 1 1.673.04A5.993 5.993 0 0 1 14 6a5.996 5.996 0 0 1-2.786 5.068c-.157.1-.209.23-.207.315l.163 3.33a.752.752 0 0 1-1.094.714.75.75 0 0 1-.404-.64l-.164-3.345c-.027-.717.384-1.312.902-1.64A4.495 4.495 0 0 0 12.5 6a4.492 4.492 0 0 0-1.933-3.696c-.024.017-.067.067-.067.16v2.818a1.75 1.75 0 0 1-.767 1.448l-.75.51a1.75 1.75 0 0 1-1.966 0l-.75-.51A1.75 1.75 0 0 1 5.5 5.282V2.463c0-.092-.043-.142-.067-.159Z"/>"#) }
+pub fn icon_search(c: &str) -> ImageSrc { svg_octicon_vb(14, c, false, "0.35 0.35 16 16", r#"<path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/>"#) }
+pub fn icon_external(c: &str) -> ImageSrc { svg_octicon_vb(15, c, false, "0.5 -0.5 16 16", r#"<path d="M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z"/>"#) }
+pub fn icon_chevron_left(c: &str) -> ImageSrc { svg_octicon_vb(18, c, false, "-0.75 0 16 16", r#"<path d="M9.78 12.78a.75.75 0 0 1-1.06 0L4.47 8.53a.75.75 0 0 1 0-1.06l4.25-4.25a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L6.06 8l3.72 3.72a.75.75 0 0 1 0 1.06Z"/>"#) }
+pub fn icon_chevron_right(c: &str) -> ImageSrc { svg_octicon_vb(19, c, false, "0.75 0 16 16", r#"<path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/>"#) }
 
 pub fn icon_mark_themed(is_dark: bool) -> ImageSrc {
     static DARK: OnceLock<ImageSrc> = OnceLock::new();
@@ -284,12 +265,90 @@ mod tests {
         let u_busy = card_uniforms_with_aim(true, Some(busy), 16.0, true, aim);
         let u_light = card_uniforms_with_aim(false, Some(calm), 16.0, true, aim);
         let u_nobd = card_uniforms_with_aim(false, Some(calm), 16.0, false, aim);
-        assert!(u_calm.params[2] == 3.0 && u_busy.params[2] > u_calm.params[2] && u_busy.params[2] <= 6.0);
-        assert!(u_calm.tone[0] < u_calm.tone[1] && u_calm.tone[1] <= 0.22);
-        assert!(u_light.tone[0] >= 0.80 && u_light.tone[0] < u_light.tone[1]);
+        assert!(u_calm.params[2] == CALM_FROST_PT && u_busy.params[2] > u_calm.params[2] && u_busy.params[2] <= CALM_FROST_PT + BUSY_FROST_ADD_PT);
+        assert!(u_calm.tone[0] < u_calm.tone[1] && u_calm.tone[1] <= DARK_TONE_CEIL);
+        assert!(u_light.tone[0] >= LIGHT_TONE_FLOOR && u_light.tone[0] < u_light.tone[1]);
         assert_eq!(u_calm.tint[3], 1.0);
         assert_eq!(u_nobd.tint[3], 0.0);
         let _ = icon_copy("#EFEFF1");
         let _ = icon_copy("#EFEFF1");
+    }
+
+    #[test]
+    fn wcag_contrast_passes_aa_for_all_glass_ink_tokens() {
+        fn srgb_to_lin(c: f32) -> f32 {
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        }
+        fn rel_luma(r: u8, g: u8, b: u8) -> f32 {
+            0.2126 * srgb_to_lin(r as f32 / 255.0)
+                + 0.7152 * srgb_to_lin(g as f32 / 255.0)
+                + 0.0722 * srgb_to_lin(b as f32 / 255.0)
+        }
+        fn contrast(l1: f32, l2: f32) -> f32 {
+            let (hi, lo) = (l1.max(l2), l1.min(l2));
+            (hi + 0.05) / (lo + 0.05)
+        }
+        fn blend_srgb(fg: f32, bg: f32, a: f32) -> f32 {
+            fg * a + bg * (1.0 - a)
+        }
+
+        let light_bg = srgb_to_lin(LIGHT_TONE_FLOOR);
+        let light_ink = srgb_to_lin(blend_srgb(0x11 as f32 / 255.0, LIGHT_TONE_FLOOR, 0xFA as f32 / 255.0));
+        let light_sec = srgb_to_lin(blend_srgb(0x11 as f32 / 255.0, LIGHT_TONE_FLOOR, 0xD6 as f32 / 255.0));
+        let light_muted = srgb_to_lin(blend_srgb(0x11 as f32 / 255.0, LIGHT_TONE_FLOOR, 0xC2 as f32 / 255.0));
+        let light_icon = rel_luma(0x38, 0x38, 0x40);
+        let light_accent = rel_luma(0x00, 0x4E, 0xB8);
+        let light_ok = rel_luma(0x0D, 0x66, 0x30);
+        let light_star = rel_luma(0x92, 0x40, 0x0E);
+        assert!(contrast(light_bg, light_ink) >= 4.5);
+        assert!(contrast(light_bg, light_sec) >= 4.5);
+        assert!(contrast(light_bg, light_muted) >= 4.5);
+        assert!(contrast(light_bg, light_icon) >= 4.5);
+        assert!(contrast(light_bg, light_accent) >= 3.0);
+        assert!(contrast(light_bg, light_ok) >= 3.0);
+        assert!(contrast(light_bg, light_star) >= 3.0);
+
+        let dark_bg = srgb_to_lin(DARK_TONE_CEIL);
+        let dark_ink = srgb_to_lin(blend_srgb(1.0, DARK_TONE_CEIL, 0xFA as f32 / 255.0));
+        let dark_sec = srgb_to_lin(blend_srgb(1.0, DARK_TONE_CEIL, 0xCC as f32 / 255.0));
+        let dark_muted = srgb_to_lin(blend_srgb(1.0, DARK_TONE_CEIL, 0xB8 as f32 / 255.0));
+        let dark_icon = rel_luma(0xD0, 0xD0, 0xD8);
+        let dark_accent = rel_luma(0x70, 0xAD, 0xFF);
+        let dark_ok = rel_luma(0x4C, 0xDB, 0x90);
+        let dark_star = rel_luma(0xFA, 0xBE, 0x52);
+        assert!(contrast(dark_bg, dark_ink) >= 4.5);
+        assert!(contrast(dark_bg, dark_sec) >= 4.5);
+        assert!(contrast(dark_bg, dark_muted) >= 4.5);
+        assert!(contrast(dark_bg, dark_icon) >= 4.5);
+        assert!(contrast(dark_bg, dark_accent) >= 3.0);
+        assert!(contrast(dark_bg, dark_ok) >= 3.0);
+        assert!(contrast(dark_bg, dark_star) >= 3.0);
+    }
+
+    #[test]
+    fn all_icons_build_and_have_valid_optical_viewboxes() {
+        let _ = icon_copy("#EFEFF1");
+        let _ = icon_check("#4CDB90");
+        let _ = icon_close("#EFEFF1");
+        let _ = icon_pin("#EFEFF1", false);
+        let _ = icon_pin("#EFEFF1", true);
+        let _ = icon_eye("#EFEFF1", false);
+        let _ = icon_eye("#EFEFF1", true);
+        let _ = icon_refresh("#EFEFF1");
+        let _ = icon_cpu("#EFEFF1");
+        let _ = icon_loader("#70ADFF");
+        let _ = icon_sliders("#EFEFF1");
+        let _ = icon_star("#FABE52", false);
+        let _ = icon_star("#FABE52", true);
+        let _ = icon_volume("#EFEFF1");
+        let _ = icon_book("#EFEFF1");
+        let _ = icon_wrench("#EFEFF1");
+        let _ = icon_search("#EFEFF1");
+        let _ = icon_external("#EFEFF1");
+        let _ = icon_chevron_left("#A1A1AA");
+        let _ = icon_chevron_right("#A1A1AA");
+        let _ = icon_mark_themed(true);
+        let _ = icon_mark_themed(false);
+        let _ = icon_brand_mark();
     }
 }

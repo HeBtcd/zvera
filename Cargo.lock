@@ -1345,6 +1345,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nsh-app-kit"
+version = "0.1.0"
+source = "git+https://github.com/HeBtcd/nsh-app-kit.git#005b015fc3cd5dd9994fd3d5fcba4ea402212438"
+dependencies = [
+ "serde",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "nsh-base"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1440,6 +1450,14 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+]
+
+[[package]]
+name = "nsh-liquid-glass"
+version = "0.1.0"
+source = "git+https://github.com/HeBtcd/nsh-liquid-glass.git#6036698baf63aeef05f39d01358814edb1e21564"
+dependencies = [
+ "nsh-core",
 ]
 
 [[package]]
@@ -3382,8 +3400,10 @@ version = "0.2.0"
 dependencies = [
  "dynamics",
  "flate2",
+ "nsh-app-kit",
  "nsh-base",
  "nsh-core",
+ "nsh-liquid-glass",
  "nsh-platform-windows",
  "serde",
  "serde_json",
