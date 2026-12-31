@@ -4,8 +4,8 @@ version = "0.2.0"
 edition = "2021"
 description = "Pure-Rust Windows selection translator, WinRT OCR capture, and in-place rewriter with a zero-focus WGSL liquid glass overlay"
 license = "MIT"
-repository = "https://github.com/HeBtcd/zvera"
-homepage = "https://github.com/HeBtcd/zvera"
+repository = "https://github.com/pinchmark/zvera"
+homepage = "https://github.com/pinchmark/zvera"
 keywords = ["windows", "translator", "ocr", "llm", "wgsl"]
 categories = ["gui", "internationalization", "text-processing"]
 
@@ -13,8 +13,8 @@ categories = ["gui", "internationalization", "text-processing"]
 nsh-core = { version = "0.11", default-features = false, features = ["shader", "svg"] }
 nsh-base = { version = "0.11", default-features = false }
 nsh-platform-windows = { version = "0.11", default-features = false, features = ["shader", "svg"] }
-nsh-liquid-glass = { git = "https://github.com/HeBtcd/nsh-liquid-glass.git" }
-nsh-app-kit = { git = "https://github.com/HeBtcd/nsh-app-kit.git" }
+nsh-liquid-glass = { git = "https://github.com/pinchmark/nsh-liquid-glass.git" }
+nsh-app-kit = { git = "https://github.com/pinchmark/nsh-app-kit.git" }
 tokio = { version = "1", features = ["sync"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

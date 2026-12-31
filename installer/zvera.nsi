@@ -25,9 +25,9 @@ Section "zvera (required)" SecMain
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\zvera" "DisplayName" "zvera"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\zvera" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\zvera" "Publisher" "HeBtcd"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\zvera" "Publisher" "pinchmark"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\zvera" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\zvera" "URLInfoAbout" "https://github.com/HeBtcd/zvera"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\zvera" "URLInfoAbout" "https://github.com/pinchmark/zvera"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\zvera" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\zvera" "DisplayIcon" "$INSTDIR\zvera.exe"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\zvera" "NoModify" 1
