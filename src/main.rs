@@ -22,6 +22,54 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
+    if args.iter().any(|a| a == "--version") {
+        println!("zvera {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    if args.iter().any(|a| a == "--check-update") {
+        return match nsh_app_kit::update::check_github_release(
+            "pinchmark",
+            "zvera",
+            env!("CARGO_PKG_VERSION"),
+            "zvera-setup-",
+        ) {
+            Ok(nsh_app_kit::UpdateStatus::UpToDate { current }) => {
+                println!("up to date ({current})");
+                ExitCode::SUCCESS
+            }
+            Ok(nsh_app_kit::UpdateStatus::Available {
+                current,
+                latest,
+                release_url,
+                installer_url,
+            }) => {
+                println!(
+                    "update available: {current} -> {latest} ({})",
+                    installer_url.as_deref().unwrap_or(&release_url)
+                );
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args.iter().any(|a| a == "--license-status") {
+        let path = nsh_app_kit::default_license_path("zvera");
+        let state = nsh_app_kit::load_and_evaluate(
+            &path,
+            "zvera",
+            None,
+            14,
+            nsh_app_kit::now_unix_secs(),
+        );
+        println!(
+            "{}",
+            nsh_app_kit::format_license_status(&state, nsh_app_kit::Enforcement::Advisory)
+        );
+        return ExitCode::SUCCESS;
+    }
     if let Some(pos) = args.iter().position(|a| a == "--check-config") {
         let target = args.get(pos + 1).map(PathBuf::from).unwrap_or_else(default_config_path);
         return match load_config(&target) {
